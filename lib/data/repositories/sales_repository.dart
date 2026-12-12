@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../domain/models/book.dart';
 import '../../domain/models/sale_record.dart';
 import '../services/sales_service.dart';
@@ -23,11 +25,11 @@ class SalesRepository {
   final SalesService _salesService;
   final BookRepository _bookRepository;
 
-  /// Loads today's sale records and syncs persisted stock deltas into [BookRepository].
+  /// Loads today's sale records and syncs persisted stock adjustments.
   Future<List<SaleRecord>> loadTodaysSales({DateTime? now}) async {
     final today = now ?? DateTime.now();
-    final deltas = await _salesService.fetchStockAdjustments();
-    await _bookRepository.syncStockDeltas(deltas);
+    final adjustments = await _salesService.fetchStockAdjustments();
+    await _bookRepository.syncStockAdjustments(adjustments);
     return _salesService.fetchSalesForDate(today);
   }
 
@@ -50,8 +52,8 @@ class SalesRepository {
     final existing = await _salesService.fetchSalesForDate(today);
     final keysToSell = inStockBooks.map((b) => b.catalogKey).toList();
 
-    await _bookRepository.adjustStockByKeys(keysToSell, delta: -1);
-    await _incrementPersistedDeltas(keysToSell, delta: -1);
+    await _bookRepository.adjustStockByKeys(keysToSell, soldDelta: 1);
+    await _incrementPersistedAdjustments(keysToSell, soldDelta: 1);
 
     final newRecords = <SaleRecord>[];
     for (var i = 0; i < inStockBooks.length; i++) {
@@ -81,16 +83,16 @@ class SalesRepository {
     );
   }
 
-  /// Increases available stock by +1 for each book in [books].
+  /// Increases initial and available stock by +1 for each book in [books].
   Future<int> restockBooks(List<Book> books) async {
     if (books.isEmpty) return 0;
     final keys = books.map((b) => b.catalogKey).toList();
-    await _bookRepository.adjustStockByKeys(keys, delta: 1);
-    await _incrementPersistedDeltas(keys, delta: 1);
+    await _bookRepository.adjustStockByKeys(keys, restockedDelta: 1);
+    await _incrementPersistedAdjustments(keys, restockedDelta: 1);
     return books.length;
   }
 
-  /// Removes [record] from today's sales and restores its stock quantity.
+  /// Removes [record] from today's sales and restores its sold stock quantity.
   Future<List<SaleRecord>> undoSale(SaleRecord record, {DateTime? now}) async {
     final today = now ?? DateTime.now();
     final existing = await _salesService.fetchSalesForDate(today);
@@ -102,25 +104,30 @@ class SalesRepository {
       await _salesService.saveSalesForDate(today, updated);
       await _bookRepository.adjustStockByKeys([
         record.catalogKey,
-      ], delta: record.quantity);
-      await _incrementPersistedDeltas([
+      ], soldDelta: -record.quantity);
+      await _incrementPersistedAdjustments([
         record.catalogKey,
-      ], delta: record.quantity);
+      ], soldDelta: -record.quantity);
     }
 
     return updated;
   }
 
-  Future<void> _incrementPersistedDeltas(
+  Future<void> _incrementPersistedAdjustments(
     Iterable<String> catalogKeys, {
-    required int delta,
+    int soldDelta = 0,
+    int restockedDelta = 0,
   }) async {
-    final current = Map<String, int>.from(
+    final current = Map<String, StockAdjustment>.from(
       await _salesService.fetchStockAdjustments(),
     );
     for (final key in catalogKeys) {
-      final next = (current[key] ?? 0) + delta;
-      if (next == 0) {
+      final prev = current[key] ?? const StockAdjustment();
+      final next = StockAdjustment(
+        soldDelta: math.max(0, prev.soldDelta + soldDelta),
+        restockedDelta: math.max(0, prev.restockedDelta + restockedDelta),
+      );
+      if (next.isZero) {
         current.remove(key);
       } else {
         current[key] = next;

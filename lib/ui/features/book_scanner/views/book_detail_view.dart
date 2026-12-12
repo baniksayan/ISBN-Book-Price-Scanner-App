@@ -20,75 +20,81 @@ class BookDetailView extends StatelessWidget {
         return Scaffold(
           appBar: AppBar(title: const Text('Book Details')),
           body: SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _HeaderCard(viewModel: viewModel),
-                  const SizedBox(height: 16),
-                  _SectionCard(
-                    title: 'Pricing & Discounts',
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _DetailRow(
-                        label: 'Original MRP',
-                        value: viewModel.originalMrpLabel,
-                        valueStyle: textTheme.titleMedium?.copyWith(
-                          color: AppTheme.inkPrimary,
-                          fontWeight: FontWeight.w700,
+                      _HeaderCard(viewModel: viewModel),
+                      const SizedBox(height: 16),
+                      _SectionCard(
+                        title: 'Pricing & Discounts',
+                        children: [
+                          _DetailRow(
+                            label: 'Original MRP',
+                            value: viewModel.originalMrpLabel,
+                            valueStyle: textTheme.titleMedium?.copyWith(
+                              color: AppTheme.inkPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          _DetailRow(
+                            label: 'Discounted Price',
+                            value: viewModel.discountedPriceLabel,
+                            valueStyle: textTheme.titleMedium?.copyWith(
+                              color: viewModel.hasDiscountedPrice
+                                  ? AppTheme.successGreenText
+                                  : AppTheme.inkSecondary,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          _DetailRow(
+                            label: 'Current Discount',
+                            value: viewModel.appliedDiscountLabel,
+                          ),
+                          _DetailRow(
+                            label: 'Maximum Discount',
+                            value: viewModel.maxDiscountLabel,
+                            isLast: true,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      _SectionCard(
+                        title: 'Inventory',
+                        trailing: _StockBadge(
+                          label: viewModel.stockStatusLabel,
+                          inStock: viewModel.isInStock,
                         ),
-                      ),
-                      _DetailRow(
-                        label: 'Discounted Price',
-                        value: viewModel.discountedPriceLabel,
-                        valueStyle: textTheme.titleMedium?.copyWith(
-                          color: viewModel.hasDiscountedPrice
-                              ? AppTheme.successGreen
-                              : AppTheme.inkSecondary,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      _DetailRow(
-                        label: 'Current Discount',
-                        value: viewModel.appliedDiscountLabel,
-                      ),
-                      _DetailRow(
-                        label: 'Maximum Discount',
-                        value: viewModel.maxDiscountLabel,
-                        isLast: true,
+                        children: [
+                          _DetailRow(
+                            label: 'Total Initial Quantity',
+                            value: viewModel.initialQuantityLabel,
+                          ),
+                          _DetailRow(
+                            label: 'Remaining Available Quantity',
+                            value: viewModel.availableQuantityLabel,
+                            valueStyle: textTheme.titleMedium?.copyWith(
+                              color: viewModel.isInStock
+                                  ? AppTheme.accentTeal
+                                  : AppTheme.dangerRed,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          _DetailRow(
+                            label: 'Sold / Dispatched',
+                            value: viewModel.soldQuantityLabel,
+                            isLast: true,
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  _SectionCard(
-                    title: 'Inventory',
-                    trailing: _StockBadge(
-                      label: viewModel.stockStatusLabel,
-                      inStock: viewModel.isInStock,
-                    ),
-                    children: [
-                      _DetailRow(
-                        label: 'Total Initial Quantity',
-                        value: viewModel.initialQuantityLabel,
-                      ),
-                      _DetailRow(
-                        label: 'Remaining Available Quantity',
-                        value: viewModel.availableQuantityLabel,
-                        valueStyle: textTheme.titleMedium?.copyWith(
-                          color: viewModel.isInStock
-                              ? AppTheme.accentTeal
-                              : AppTheme.dangerRed,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      _DetailRow(
-                        label: 'Sold / Dispatched',
-                        value: viewModel.soldQuantityLabel,
-                        isLast: true,
-                      ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -113,11 +119,14 @@ class _HeaderCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              viewModel.title,
-              style: textTheme.headlineSmall?.copyWith(
-                color: AppTheme.inkPrimary,
-                fontWeight: FontWeight.w700,
+            Semantics(
+              header: true,
+              child: Text(
+                viewModel.title,
+                style: textTheme.headlineSmall?.copyWith(
+                  color: AppTheme.inkPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             const SizedBox(height: 6),
@@ -196,13 +205,19 @@ class _SectionCard extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  title,
-                  style: textTheme.titleMedium?.copyWith(
-                    color: AppTheme.inkPrimary,
-                    fontWeight: FontWeight.w700,
+                Flexible(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: textTheme.titleMedium?.copyWith(
+                        color: AppTheme.inkPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ),
+                if (trailing != null) const SizedBox(width: 8),
                 ?trailing,
               ],
             ),
@@ -231,38 +246,60 @@ class _DetailRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final isLargeText = MediaQuery.textScalerOf(context).scale(14) >= 22;
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: Text(
-                  label,
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: AppTheme.inkSecondary,
+    final resolvedValueStyle =
+        valueStyle ??
+        textTheme.bodyLarge?.copyWith(
+          color: AppTheme.inkPrimary,
+          fontWeight: FontWeight.w600,
+        );
+
+    return MergeSemantics(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: isLargeText
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: AppTheme.inkSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(value, style: resolvedValueStyle),
+                    ],
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: AppTheme.inkSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Flexible(
+                        child: Text(
+                          value,
+                          textAlign: TextAlign.end,
+                          style: resolvedValueStyle,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Text(
-                value,
-                style:
-                    valueStyle ??
-                    textTheme.bodyLarge?.copyWith(
-                      color: AppTheme.inkPrimary,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ],
           ),
-        ),
-        if (!isLast)
-          Divider(height: 1, color: Colors.black.withValues(alpha: 0.06)),
-      ],
+          if (!isLast)
+            Divider(height: 1, color: Colors.black.withValues(alpha: 0.06)),
+        ],
+      ),
     );
   }
 }
@@ -275,18 +312,19 @@ class _StockBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = inStock ? AppTheme.successGreen : AppTheme.dangerRed;
+    final bgBase = inStock ? AppTheme.successGreen : AppTheme.dangerRed;
+    final fgColor = inStock ? AppTheme.successGreenText : AppTheme.dangerRed;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: bgBase.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         label,
         style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: color, fontWeight: FontWeight.w700),
+            ?.copyWith(color: fgColor, fontWeight: FontWeight.w700),
       ),
     );
   }

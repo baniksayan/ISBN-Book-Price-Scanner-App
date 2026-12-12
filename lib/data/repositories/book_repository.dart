@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../../domain/models/book.dart';
 import '../models/book_api_model.dart';
 import '../services/book_inventory_service.dart';
+import '../services/sales_service.dart';
 
 /// Repository responsible for looking up, searching, validating, caching, and
 /// updating [Book] entities.
@@ -12,7 +13,7 @@ class BookRepository {
 
   final BookInventoryService _inventoryService;
   final Map<String, Book> _cache = {};
-  final Map<String, int> _appliedDeltas = {};
+  final Map<String, StockAdjustment> _appliedAdjustments = {};
   List<Book>? _allBooksCache;
 
   /// Strips hyphens and whitespace and uppercases check digits (`x` -> `X`).
@@ -31,6 +32,17 @@ class BookRepository {
     return false;
   }
 
+  /// Returns `true` if a live-scanned [normalizedCode] represents a book ISBN
+  /// (ISBN-10 or Bookland 978/979 ISBN-13), ignoring UPC-A/EAN-8/retail codes.
+  static bool isBookBarcode(String normalizedCode) {
+    if (!isValidIsbn(normalizedCode)) return false;
+    if (normalizedCode.length == 13) {
+      return normalizedCode.startsWith('978') ||
+          normalizedCode.startsWith('979');
+    }
+    return true;
+  }
+
   /// Fetches a [Book] for [rawIsbn], returning `null` if no match exists.
   ///
   /// Throws a [FormatException] if [rawIsbn] is empty or not a valid ISBN format.
@@ -47,8 +59,9 @@ class BookRepository {
     if (apiModel == null) return null;
 
     final baseBook = _mapToDomain(apiModel);
-    final delta = _appliedDeltas[baseBook.catalogKey] ?? 0;
-    final adjusted = _applyDelta(baseBook, delta);
+    final adjustment =
+        _appliedAdjustments[baseBook.catalogKey] ?? const StockAdjustment();
+    final adjusted = _applyAdjustment(baseBook, adjustment);
     _cacheBook(adjusted);
     return adjusted;
   }
@@ -62,8 +75,9 @@ class BookRepository {
     final mapped = apiModels
         .map((model) {
           final base = _mapToDomain(model);
-          final delta = _appliedDeltas[base.catalogKey] ?? 0;
-          return _applyDelta(base, delta);
+          final adjustment =
+              _appliedAdjustments[base.catalogKey] ?? const StockAdjustment();
+          return _applyAdjustment(base, adjustment);
         })
         .toList(growable: false);
 
@@ -74,7 +88,7 @@ class BookRepository {
     return mapped;
   }
 
-  /// Searches books by ISBN-13, ISBN-10, title, or author name.
+  /// Searches books by ISBN-13, ISBN-10, partial ISBN prefix, title, or author.
   ///
   /// Reuses [normalizeIsbn], [isValidIsbn], and [getBookByIsbn] when [rawQuery]
   /// is a valid ISBN-10 or ISBN-13.
@@ -95,11 +109,19 @@ class BookRepository {
         .where((book) {
           if (book.title.toLowerCase().contains(lowerQuery)) return true;
           if (book.author.toLowerCase().contains(lowerQuery)) return true;
-          if (normalizedCandidate.length >= 4) {
-            if (book.isbn.contains(normalizedCandidate)) return true;
+
+          if (normalizedCandidate.isNotEmpty) {
             final isbn10 = book.isbn10;
-            if (isbn10 != null && isbn10.contains(normalizedCandidate)) {
-              return true;
+            if (normalizedCandidate.length >= 3) {
+              if (book.isbn.contains(normalizedCandidate)) return true;
+              if (isbn10 != null && isbn10.contains(normalizedCandidate)) {
+                return true;
+              }
+            } else {
+              if (book.isbn.startsWith(normalizedCandidate)) return true;
+              if (isbn10 != null && isbn10.startsWith(normalizedCandidate)) {
+                return true;
+              }
             }
           }
           return false;
@@ -107,21 +129,30 @@ class BookRepository {
         .toList(growable: false);
   }
 
-  /// Applies saved stock deltas once on startup so stock quantities stay synced.
-  Future<void> syncStockDeltas(Map<String, int> deltas) async {
-    if (deltas.isEmpty) return;
+  /// Applies saved stock adjustments once on startup so stock and sold counts
+  /// match persisted records.
+  Future<void> syncStockAdjustments(
+    Map<String, StockAdjustment> adjustments,
+  ) async {
+    if (adjustments.isEmpty) return;
 
     final catalog = await getAllBooks();
     final updatedList = <Book>[];
     var changed = false;
 
     for (final book in catalog) {
-      final targetDelta = deltas[book.catalogKey] ?? 0;
-      final alreadyApplied = _appliedDeltas[book.catalogKey] ?? 0;
-      final diff = targetDelta - alreadyApplied;
-      if (diff != 0) {
-        _appliedDeltas[book.catalogKey] = targetDelta;
-        final updated = _applyDelta(book, diff);
+      final target = adjustments[book.catalogKey] ?? const StockAdjustment();
+      final current =
+          _appliedAdjustments[book.catalogKey] ?? const StockAdjustment();
+      final diffSold = target.soldDelta - current.soldDelta;
+      final diffRestocked = target.restockedDelta - current.restockedDelta;
+
+      if (diffSold != 0 || diffRestocked != 0) {
+        _appliedAdjustments[book.catalogKey] = target;
+        final updated = _applyAdjustment(
+          book,
+          StockAdjustment(soldDelta: diffSold, restockedDelta: diffRestocked),
+        );
         _cacheBook(updated);
         updatedList.add(updated);
         changed = true;
@@ -135,23 +166,32 @@ class BookRepository {
     }
   }
 
-  /// Adjusts available stock for all [books] matching [catalogKeys] by [delta].
+  /// Applies incremental [soldDelta] and [restockedDelta] to matching books.
   Future<List<Book>> adjustStockByKeys(
     Iterable<String> catalogKeys, {
-    required int delta,
+    int soldDelta = 0,
+    int restockedDelta = 0,
   }) async {
-    if (delta == 0) return const [];
+    if (soldDelta == 0 && restockedDelta == 0) return const [];
 
     final keySet = catalogKeys.toSet();
     final catalog = await getAllBooks();
     final updatedBooks = <Book>[];
     final newCatalog = <Book>[];
+    final step = StockAdjustment(
+      soldDelta: soldDelta,
+      restockedDelta: restockedDelta,
+    );
 
     for (final book in catalog) {
       if (keySet.contains(book.catalogKey)) {
-        final updated = _applyDelta(book, delta);
-        _appliedDeltas[book.catalogKey] =
-            (_appliedDeltas[book.catalogKey] ?? 0) + delta;
+        final prev =
+            _appliedAdjustments[book.catalogKey] ?? const StockAdjustment();
+        _appliedAdjustments[book.catalogKey] = StockAdjustment(
+          soldDelta: math.max(0, prev.soldDelta + soldDelta),
+          restockedDelta: math.max(0, prev.restockedDelta + restockedDelta),
+        );
+        final updated = _applyAdjustment(book, step);
         _cacheBook(updated);
         updatedBooks.add(updated);
         newCatalog.add(updated);
@@ -164,10 +204,17 @@ class BookRepository {
     return updatedBooks;
   }
 
-  Book _applyDelta(Book book, int delta) {
-    if (delta == 0) return book;
-    final nextAvailable = math.max(0, book.availableQuantity + delta);
-    final nextInitial = math.max(book.initialQuantity, nextAvailable);
+  Book _applyAdjustment(Book book, StockAdjustment adjustment) {
+    if (adjustment.isZero) return book;
+    final nextInitial = math.max(
+      0,
+      book.initialQuantity + adjustment.restockedDelta,
+    );
+    final nextAvailable =
+        (book.availableQuantity +
+                adjustment.restockedDelta -
+                adjustment.soldDelta)
+            .clamp(0, nextInitial);
     return book.copyWith(
       initialQuantity: nextInitial,
       availableQuantity: nextAvailable,

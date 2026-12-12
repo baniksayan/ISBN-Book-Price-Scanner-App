@@ -66,6 +66,15 @@ void main() {
       expect(spyService.fetchByIsbnCount, 1);
     });
 
+    test('isBookBarcode accepts 978/979 ISBN-13 and ISBN-10 but rejects UPC-A/EAN-8', () {
+      expect(BookRepository.isBookBarcode('9780143461159'), isTrue);
+      expect(BookRepository.isBookBarcode('9791234567890'), isTrue);
+      expect(BookRepository.isBookBarcode('014346115X'), isTrue);
+      expect(BookRepository.isBookBarcode('856347765085'), isFalse);
+      expect(BookRepository.isBookBarcode('12345678'), isFalse);
+      expect(BookRepository.isBookBarcode('8901234567890'), isFalse);
+    });
+
     test('searchBooks reuses ISBN validation and getBookByIsbn for ISBN-13 and ISBN-10', () async {
       final byIsbn13 = await repository.searchBooks('978-0143461159');
       final byIsbn10 = await repository.searchBooks('014346115x');
@@ -77,6 +86,18 @@ void main() {
       expect(spyService.fetchByIsbnCount, 1);
       expect(spyService.fetchAllCount, 0);
     });
+
+    test(
+      'searchBooks supports 1-3 digit ISBN prefixes like 978 (BUG-010)',
+      () async {
+        final prefix3 = await repository.searchBooks('978');
+        expect(prefix3, isNotEmpty);
+        expect(prefix3.length, 49);
+
+        final prefix2 = await repository.searchBooks('97');
+        expect(prefix2.length, 49);
+      },
+    );
 
     test('searchBooks finds books by title and author name', () async {
       final byTitle = await repository.searchBooks('housemaid');
@@ -92,7 +113,6 @@ void main() {
         'The Zahir',
       ]);
 
-      // Even entries without verified ISBN can be found by title
       final unverifiedIsbnTitle = await repository.searchBooks('Ikigai');
       expect(unverifiedIsbnTitle, hasLength(1));
       expect(unverifiedIsbnTitle.first.originalMrp, isNull);

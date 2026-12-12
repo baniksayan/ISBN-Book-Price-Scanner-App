@@ -48,15 +48,64 @@ void main() {
       },
     );
 
-    test('restockBooks increments available quantity', () async {
-      final book = await bookRepository.getBookByIsbn('9780143461159');
-      final count = await salesViewModel.restockBooks([book!]);
+    test(
+      'restocking after a sale preserves Sold / Dispatched count (BUG-005)',
+      () async {
+        final alchemist = await bookRepository.getBookByIsbn('9788172234980');
+        expect(alchemist!.initialQuantity, 1);
+        expect(alchemist.availableQuantity, 1);
+        expect(alchemist.soldQuantity, 0);
 
-      expect(count, 1);
-      final updated = await bookRepository.getBookByIsbn('9780143461159');
-      expect(updated!.availableQuantity, 4);
-      expect(updated.initialQuantity, 4);
-    });
+        // 1. Mark Sold
+        await salesViewModel.recordSalesForBooks([alchemist]);
+        final afterSale = await bookRepository.getBookByIsbn('9788172234980');
+        expect(afterSale!.initialQuantity, 1);
+        expect(afterSale.availableQuantity, 0);
+        expect(afterSale.soldQuantity, 1);
+
+        // 2. Stock +1
+        await salesViewModel.restockBooks([afterSale]);
+        final afterRestock = await bookRepository.getBookByIsbn(
+          '9788172234980',
+        );
+        expect(afterRestock!.initialQuantity, 2);
+        expect(afterRestock.availableQuantity, 1);
+        expect(afterRestock.soldQuantity, 1);
+
+        // 3. Reload into a fresh repository from persisted adjustments
+        final freshBookRepo = BookRepository(
+          inventoryService: LocalBookInventoryService(),
+        );
+        final freshSalesRepo = SalesRepository(
+          salesService: salesService,
+          bookRepository: freshBookRepo,
+        );
+        await freshSalesRepo.loadTodaysSales();
+        final reloaded = await freshBookRepo.getBookByIsbn('9788172234980');
+        expect(reloaded!.initialQuantity, 2);
+        expect(reloaded.availableQuantity, 1);
+        expect(reloaded.soldQuantity, 1);
+      },
+    );
+
+    test(
+      'flags unverified-MRP sales in Today\'s Sales summary (BUG-008)',
+      () async {
+        final alchemist = await bookRepository.getBookByIsbn('9788172234980');
+        final ikigai = (await bookRepository.searchBooks('Ikigai')).first;
+
+        await salesViewModel.recordSalesForBooks([alchemist!, ikigai]);
+
+        expect(salesViewModel.totalUnitsSold, 2);
+        expect(salesViewModel.totalRevenue, 425.0);
+        expect(salesViewModel.unverifiedUnitsCount, 1);
+        expect(salesViewModel.hasUnverifiedItems, isTrue);
+        expect(
+          salesViewModel.unverifiedSummaryNote,
+          'Excludes 1 unverified MRP item',
+        );
+      },
+    );
 
     test('undoSale removes record and restores book stock quantity', () async {
       final book = await bookRepository.getBookByIsbn('9780143461159');

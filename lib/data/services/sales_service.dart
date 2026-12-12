@@ -4,7 +4,50 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/sale_record.dart';
 
-/// Contract for persisting Today's Sales records and stock quantity deltas.
+/// Tracks cumulative sold and restocked quantities independently for a book.
+class StockAdjustment {
+  /// Creates a [StockAdjustment].
+  const StockAdjustment({this.soldDelta = 0, this.restockedDelta = 0});
+
+  /// Parses from JSON map (or legacy integer net delta).
+  factory StockAdjustment.fromJson(Object? raw) {
+    if (raw is num) {
+      final net = raw.toInt();
+      return net < 0
+          ? StockAdjustment(soldDelta: -net)
+          : StockAdjustment(restockedDelta: net);
+    }
+    if (raw is Map<String, dynamic>) {
+      return StockAdjustment(
+        soldDelta: (raw['sold'] as num?)?.toInt() ?? 0,
+        restockedDelta: (raw['restocked'] as num?)?.toInt() ?? 0,
+      );
+    }
+    return const StockAdjustment();
+  }
+
+  /// Total units sold/dispatched since seed baseline.
+  final int soldDelta;
+
+  /// Total units restocked since seed baseline.
+  final int restockedDelta;
+
+  bool get isZero => soldDelta == 0 && restockedDelta == 0;
+
+  StockAdjustment copyWith({int? soldDelta, int? restockedDelta}) {
+    return StockAdjustment(
+      soldDelta: soldDelta ?? this.soldDelta,
+      restockedDelta: restockedDelta ?? this.restockedDelta,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'sold': soldDelta,
+    'restocked': restockedDelta,
+  };
+}
+
+/// Contract for persisting Today's Sales records and stock quantity adjustments.
 abstract interface class SalesService {
   /// Returns sale records saved for the calendar day of [date].
   Future<List<SaleRecord>> fetchSalesForDate(DateTime date);
@@ -12,11 +55,11 @@ abstract interface class SalesService {
   /// Persists the full list of [records] for the calendar day of [date].
   Future<void> saveSalesForDate(DateTime date, List<SaleRecord> records);
 
-  /// Returns per-book stock quantity deltas (`catalogKey -> delta`).
-  Future<Map<String, int>> fetchStockAdjustments();
+  /// Returns per-book stock adjustments (`catalogKey -> StockAdjustment`).
+  Future<Map<String, StockAdjustment>> fetchStockAdjustments();
 
-  /// Persists per-book stock quantity deltas (`catalogKey -> delta`).
-  Future<void> saveStockAdjustments(Map<String, int> deltas);
+  /// Persists per-book stock adjustments (`catalogKey -> StockAdjustment`).
+  Future<void> saveStockAdjustments(Map<String, StockAdjustment> adjustments);
 }
 
 /// [SalesService] backed by `SharedPreferences`.
@@ -60,19 +103,26 @@ class SharedPreferencesSalesService implements SalesService {
   }
 
   @override
-  Future<Map<String, int>> fetchStockAdjustments() async {
+  Future<Map<String, StockAdjustment>> fetchStockAdjustments() async {
     final prefs = await _preferencesProvider();
     final raw = prefs.getString(_stockDeltasKey);
     if (raw == null || raw.isEmpty) return const {};
 
     final decoded = jsonDecode(raw) as Map<String, dynamic>;
-    return decoded.map((key, value) => MapEntry(key, (value as num).toInt()));
+    return decoded.map(
+      (key, value) => MapEntry(key, StockAdjustment.fromJson(value)),
+    );
   }
 
   @override
-  Future<void> saveStockAdjustments(Map<String, int> deltas) async {
+  Future<void> saveStockAdjustments(
+    Map<String, StockAdjustment> adjustments,
+  ) async {
     final prefs = await _preferencesProvider();
-    await prefs.setString(_stockDeltasKey, jsonEncode(deltas));
+    final encoded = adjustments.map(
+      (key, value) => MapEntry(key, value.toJson()),
+    );
+    await prefs.setString(_stockDeltasKey, jsonEncode(encoded));
   }
 }
 
@@ -81,15 +131,15 @@ class InMemorySalesService implements SalesService {
   /// Creates an [InMemorySalesService].
   InMemorySalesService({
     List<SaleRecord>? initialTodaysSales,
-    Map<String, int>? initialStockDeltas,
+    Map<String, StockAdjustment>? initialStockAdjustments,
   }) : _salesByDate = {
          if (initialTodaysSales != null)
            _dateKey(DateTime.now()): List.of(initialTodaysSales),
        },
-       _stockDeltas = Map.of(initialStockDeltas ?? const {});
+       _stockAdjustments = Map.of(initialStockAdjustments ?? const {});
 
   final Map<String, List<SaleRecord>> _salesByDate;
-  Map<String, int> _stockDeltas;
+  Map<String, StockAdjustment> _stockAdjustments;
 
   static String _dateKey(DateTime date) {
     final y = date.year.toString().padLeft(4, '0');
@@ -109,12 +159,14 @@ class InMemorySalesService implements SalesService {
   }
 
   @override
-  Future<Map<String, int>> fetchStockAdjustments() async {
-    return Map.unmodifiable(_stockDeltas);
+  Future<Map<String, StockAdjustment>> fetchStockAdjustments() async {
+    return Map.unmodifiable(_stockAdjustments);
   }
 
   @override
-  Future<void> saveStockAdjustments(Map<String, int> deltas) async {
-    _stockDeltas = Map.of(deltas);
+  Future<void> saveStockAdjustments(
+    Map<String, StockAdjustment> adjustments,
+  ) async {
+    _stockAdjustments = Map.of(adjustments);
   }
 }

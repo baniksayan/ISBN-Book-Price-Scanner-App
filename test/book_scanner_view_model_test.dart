@@ -70,6 +70,17 @@ void main() {
       expect(countingService.calls, 1);
     });
 
+    test('ignores non-ISBN 12-digit barcodes and detections while search is active (BUG-004)', () async {
+      await viewModel.onBarcodeDetected('856347765085');
+      expect(viewModel.status, BookScannerStatus.idle);
+      expect(countingService.calls, 0);
+
+      viewModel.setSearchActive(true);
+      await viewModel.onBarcodeDetected('9780143461159');
+      expect(viewModel.status, BookScannerStatus.idle);
+      expect(countingService.calls, 0);
+    });
+
     test('ignores barcode detections while camera scanner is paused', () async {
       viewModel.toggleScannerPaused();
       await viewModel.onBarcodeDetected('9780143461159');
@@ -77,6 +88,46 @@ void main() {
       expect(viewModel.status, BookScannerStatus.idle);
       expect(countingService.calls, 0);
     });
+
+    test(
+      'resets torch when paused and ignores toggleTorch while paused (BUG-003)',
+      () {
+        viewModel.toggleTorch();
+        expect(viewModel.isTorchOn, isTrue);
+
+        viewModel.toggleScannerPaused();
+        expect(viewModel.isScannerPaused, isTrue);
+        expect(viewModel.isTorchOn, isFalse);
+
+        viewModel.toggleTorch();
+        expect(viewModel.isTorchOn, isFalse);
+      },
+    );
+
+    test(
+      'prunes off-screen selections when search hides selected books (BUG-009)',
+      () async {
+        await viewModel.loadStock();
+        final firstBook = viewModel.stockBooks.first;
+        final housemaid = viewModel.stockBooks.firstWhere(
+          (b) => b.isbn == '9780143461159',
+        );
+
+        viewModel.toggleBookSelection(firstBook);
+        viewModel.toggleBookSelection(housemaid);
+        expect(viewModel.selectedCount, 2);
+
+        // Filtering to 'Housemaid' keeps housemaid visible and prunes firstBook
+        await viewModel.searchBooks('Housemaid');
+        expect(viewModel.selectedCount, 1);
+        expect(viewModel.isBookSelected(housemaid), isTrue);
+        expect(viewModel.isBookSelected(firstBook), isFalse);
+
+        // Filtering to 'Alchemist' hides housemaid and clears selection
+        await viewModel.searchBooks('Alchemist');
+        expect(viewModel.selectedCount, 0);
+      },
+    );
 
     test('searchBooks supports ISBN-13, ISBN-10, title, and author', () async {
       await viewModel.searchBooks('014346115x');
@@ -114,7 +165,7 @@ void main() {
       expect(viewModel.errorMessage, contains('9780000000000'));
     });
 
-    test('transitions to error on malformed ISBN', () async {
+    test('transitions to error on malformed manual lookupIsbn', () async {
       await viewModel.lookupIsbn('bad-code');
 
       expect(viewModel.status, BookScannerStatus.error);

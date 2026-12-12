@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// Shared application theme definitions.
 abstract final class AppTheme {
@@ -8,8 +9,11 @@ abstract final class AppTheme {
   static const Color inkPrimary = Color(0xFF171A1C);
   static const Color inkSecondary = Color(0xFF5D646B);
   static const Color accentTeal = Color(0xFF1F4E5F);
-  static const Color accentAmber = Color(0xFFD97706);
+  static const Color accentTealDark = Color(0xFF163A47);
+  static const Color accentAmber = Color(0xFFB45309); // >= 4.5:1 on white
+  static const Color highlightAmber = Color(0xFFF59E0B);
   static const Color successGreen = Color(0xFF15803D);
+  static const Color successGreenText = Color(0xFF166534); // >= 4.5:1 on tint
   static const Color dangerRed = Color(0xFFB91C1C);
 
   /// Light theme tailored for quick high-contrast reading in a bookstore.
@@ -30,6 +34,7 @@ abstract final class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
+        systemOverlayStyle: SystemUiOverlayStyle.dark,
       ),
       cardTheme: CardThemeData(
         color: cardWhite,
@@ -38,6 +43,34 @@ abstract final class AppTheme {
           borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: Colors.black.withValues(alpha: 0.08)),
         ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: inkPrimary,
+        contentTextStyle: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w500,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
   }

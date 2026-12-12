@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'data/repositories/book_repository.dart';
 import 'data/repositories/sales_repository.dart';
 import 'data/repositories/user_repository.dart';
+import 'data/services/app_settings_service.dart';
 import 'data/services/book_inventory_service.dart';
 import 'data/services/sales_service.dart';
 import 'data/services/user_preferences_service.dart';
@@ -44,6 +45,7 @@ void main() {
       scannerViewModel: scannerViewModel,
       todaysSalesViewModel: todaysSalesViewModel,
       userRepository: userRepository,
+      appSettingsService: PlatformAppSettingsService(),
     ),
   );
 }
@@ -56,6 +58,7 @@ class BookStoreApp extends StatelessWidget {
     required this.scannerViewModel,
     required this.todaysSalesViewModel,
     required this.userRepository,
+    this.appSettingsService,
     this.splashDuration = AppConstants.defaultSplashDuration,
     this.loadingDuration = AppConstants.defaultLoadingDuration,
     this.cameraPreviewBuilder,
@@ -64,6 +67,7 @@ class BookStoreApp extends StatelessWidget {
   final BookScannerViewModel scannerViewModel;
   final TodaysSalesViewModel todaysSalesViewModel;
   final UserRepository userRepository;
+  final AppSettingsService? appSettingsService;
   final Duration splashDuration;
   final Duration loadingDuration;
   final CameraPreviewBuilder? cameraPreviewBuilder;
@@ -85,6 +89,8 @@ class BookStoreApp extends StatelessWidget {
           viewModel: scannerViewModel,
           salesViewModel: todaysSalesViewModel,
           userName: userName,
+          userRepository: userRepository,
+          appSettingsService: appSettingsService,
           cameraPreviewBuilder: cameraPreviewBuilder,
         ),
       ),

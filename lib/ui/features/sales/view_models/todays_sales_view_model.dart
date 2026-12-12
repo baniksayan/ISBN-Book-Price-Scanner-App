@@ -25,6 +25,18 @@ class TodaysSalesViewModel extends ChangeNotifier {
   int get totalUnitsSold =>
       _sales.fold<int>(0, (sum, item) => sum + item.quantity);
 
+  /// Number of units sold today whose Original MRP / selling price is unverified.
+  int get unverifiedUnitsCount => _sales
+      .where((item) => item.effectiveUnitPrice == null)
+      .fold<int>(0, (sum, item) => sum + item.quantity);
+
+  /// Whether any sold items today lack a verified price.
+  bool get hasUnverifiedItems => unverifiedUnitsCount > 0;
+
+  /// Concise note clarifying when [totalRevenue] excludes unverified-MRP items.
+  String get unverifiedSummaryNote =>
+      'Excludes $unverifiedUnitsCount unverified MRP ${unverifiedUnitsCount == 1 ? 'item' : 'items'}';
+
   /// Total monetary amount across today's sales with verified prices.
   double get totalRevenue =>
       _sales.fold<double>(0, (sum, item) => sum + item.lineTotal);
@@ -55,7 +67,7 @@ class TodaysSalesViewModel extends ChangeNotifier {
     return '$h:$m';
   }
 
-  /// Loads today's sales and synchronizes persisted stock deltas.
+  /// Loads today's sales and synchronizes persisted stock adjustments.
   Future<void> loadTodaysSales() async {
     _isLoading = true;
     notifyListeners();
@@ -81,7 +93,7 @@ class TodaysSalesViewModel extends ChangeNotifier {
     return _salesRepository.restockBooks(books);
   }
 
-  /// Reverts a recorded sale [record] and restores stock quantity.
+  /// Reverts a recorded sale [record] and restores sold stock quantity.
   Future<void> undoSale(SaleRecord record) async {
     _sales = await _salesRepository.undoSale(record);
     notifyListeners();

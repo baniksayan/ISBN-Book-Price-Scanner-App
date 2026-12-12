@@ -12,9 +12,9 @@ class ScannerOverlay extends StatelessWidget {
     return IgnorePointer(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final width = (constraints.maxWidth * 0.78).clamp(200.0, 320.0);
-          final height = (constraints.maxHeight * 0.50).clamp(108.0, 172.0);
-          final centerY = constraints.maxHeight * 0.56;
+          final width = (constraints.maxWidth * 0.78).clamp(160.0, 320.0);
+          final height = (constraints.maxHeight * 0.44).clamp(72.0, 168.0);
+          final centerY = constraints.maxHeight * 0.60;
           final frameTop = centerY - (height / 2);
 
           return Stack(
@@ -32,20 +32,20 @@ class ScannerOverlay extends StatelessWidget {
                 ),
               ),
               Positioned(
-                top: 14,
-                left: 14,
-                right: 112,
+                top: 12,
+                left: 12,
+                right: 116,
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Container(
                     key: const Key('scan_guide_badge'),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
+                      horizontal: 11,
                       vertical: 7,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(999),
+                      color: Colors.black.withValues(alpha: 0.74),
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: _highlightColor.withValues(alpha: 0.7),
                       ),
@@ -61,8 +61,9 @@ class ScannerOverlay extends StatelessWidget {
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            'Point ISBN barcode inside frame',
-                            overflow: TextOverflow.ellipsis,
+                            'Align ISBN barcode',
+                            maxLines: 2,
+                            softWrap: true,
                             style: Theme.of(context).textTheme.labelMedium
                                 ?.copyWith(
                                   color: Colors.white,
@@ -155,7 +156,7 @@ class _ScannerCutoutPainter extends CustomPainter {
       ..strokeWidth = 4
       ..strokeCap = StrokeCap.round;
 
-    const cornerLen = 26.0;
+    const cornerLen = 24.0;
     final left = cutoutRect.left;
     final right = cutoutRect.right;
     final top = cutoutRect.top;
@@ -163,22 +164,18 @@ class _ScannerCutoutPainter extends CustomPainter {
     final r = borderRadius;
 
     final corners = Path()
-      // Top-left
       ..moveTo(left, top + cornerLen)
       ..lineTo(left, top + r)
       ..arcToPoint(Offset(left + r, top), radius: Radius.circular(r))
       ..lineTo(left + cornerLen, top)
-      // Top-right
       ..moveTo(right - cornerLen, top)
       ..lineTo(right - r, top)
       ..arcToPoint(Offset(right, top + r), radius: Radius.circular(r))
       ..lineTo(right, top + cornerLen)
-      // Bottom-right
       ..moveTo(right, bottom - cornerLen)
       ..lineTo(right, bottom - r)
       ..arcToPoint(Offset(right - r, bottom), radius: Radius.circular(r))
       ..lineTo(right - cornerLen, bottom)
-      // Bottom-left
       ..moveTo(left + cornerLen, bottom)
       ..lineTo(left + r, bottom)
       ..arcToPoint(Offset(left, bottom - r), radius: Radius.circular(r))

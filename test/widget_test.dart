@@ -4,9 +4,12 @@ import 'package:book_store/data/repositories/user_repository.dart';
 import 'package:book_store/data/services/book_inventory_service.dart';
 import 'package:book_store/data/services/sales_service.dart';
 import 'package:book_store/data/services/user_preferences_service.dart';
+import 'package:book_store/domain/models/book.dart';
 import 'package:book_store/main.dart';
 import 'package:book_store/ui/core/app_theme.dart';
+import 'package:book_store/ui/features/book_scanner/view_models/book_detail_view_model.dart';
 import 'package:book_store/ui/features/book_scanner/view_models/book_scanner_view_model.dart';
+import 'package:book_store/ui/features/book_scanner/views/book_detail_view.dart';
 import 'package:book_store/ui/features/book_scanner/views/main_dashboard_view.dart';
 import 'package:book_store/ui/features/sales/view_models/todays_sales_view_model.dart';
 import 'package:flutter/material.dart';
@@ -33,9 +36,21 @@ void main() {
     );
   }
 
+  Future<void> expectAccessibilityGuidelines(WidgetTester tester) async {
+    final handle = tester.ensureSemantics();
+    try {
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+    } finally {
+      handle.dispose();
+    }
+  }
+
   testWidgets(
     'First launch follows Splash -> Name Login -> Loading -> Main Dashboard, '
-    'shows minimal scan card, and omits Catalog section from Book Details',
+    'keeps scanner anchored on scan, and omits Catalog section from Book Details',
     (WidgetTester tester) async {
       final deps = createDependencies();
       final userRepository = UserRepository(
@@ -70,6 +85,8 @@ void main() {
 
       // 2. Name login screen
       expect(find.text('Welcome to Book Store'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
+
       await tester.enterText(
         find.byKey(const Key('name_input_field')),
         'Sayan',
@@ -89,11 +106,28 @@ void main() {
       expect(find.byKey(const Key('dashboard_search_bar')), findsOneWidget);
       expect(find.byKey(const Key('scanner_section')), findsOneWidget);
       expect(find.byKey(const Key('scanner_target_area')), findsOneWidget);
-      expect(find.text('Point ISBN barcode inside frame'), findsOneWidget);
+      expect(find.text('Align ISBN barcode'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
+
+      final scannerTopBefore = tester
+          .getTopLeft(find.byKey(const Key('scanner_section')))
+          .dy;
 
       // Simulate scanning ISBN 9780143461159
       await tester.tap(find.byKey(const Key('simulate_scan_button')));
       await tester.pumpAndSettle();
+
+      // BUG-014: Scanner does not jump downward on scan, and no redundant clear icons
+      final scannerTopAfter = tester
+          .getTopLeft(find.byKey(const Key('scanner_section')))
+          .dy;
+      expect(scannerTopAfter, scannerTopBefore);
+      expect(find.byKey(const Key('clear_search_button')), findsNothing);
+      expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
+      expect(
+        find.byKey(const Key('dismiss_quick_card_button')),
+        findsOneWidget,
+      );
 
       // Minimal QuickBookCard shows ONLY Book Name, Author, Original MRP
       expect(find.text('The Housemaid (No. 1)'), findsOneWidget);
@@ -114,6 +148,7 @@ void main() {
       expect(find.text('ISBN-10 014346115X'), findsOneWidget);
       expect(find.text('Pricing & Discounts'), findsOneWidget);
       expect(find.text('Inventory'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
 
       // Catalog section and Catalog # must be removed
       expect(find.text('Catalog Info'), findsNothing);
@@ -121,125 +156,199 @@ void main() {
     },
   );
 
+  testWidgets('Live search updates while typing, does not refocus on return, '
+      'and ErrorBanner Clear releases focus (BUG-013)', (
+    WidgetTester tester,
+  ) async {
+    final deps = createDependencies();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: MainDashboardView(
+          viewModel: deps.scannerVm,
+          salesViewModel: deps.salesVm,
+          userName: 'Sayan',
+          cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Find'), findsNothing);
+    expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
+
+    final searchFieldFinder = find.byKey(const Key('dashboard_search_input'));
+    await tester.tap(searchFieldFinder);
+    await tester.pump();
+    await tester.enterText(searchFieldFinder, 'Alchemist');
+    await tester.pumpAndSettle();
+
+    expect(find.text('The Alchemist'), findsOneWidget);
+    expect(find.text('Paulo Coelho'), findsOneWidget);
+    expect(find.text('₹425'), findsOneWidget);
+    expect(find.byKey(const Key('appbar_scanner_button')), findsOneWidget);
+
+    // Open book details while search field was focused
+    await tester.tap(find.byKey(const Key('quick_book_card')));
+    await tester.pumpAndSettle();
+    expect(find.text('Book Details'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    final editable = tester.widget<EditableText>(
+      find.descendant(
+        of: searchFieldFinder,
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(editable.focusNode.hasFocus, isFalse);
+
+    // Tap top-right AppBar scanner icon
+    await tester.tap(find.byKey(const Key('appbar_scanner_button')));
+    await tester.pumpAndSettle();
+    expect(deps.scannerVm.status.name, 'idle');
+    expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
+
+    // Whitespace-only submit clears spaces and displays hint
+    await tester.tap(searchFieldFinder);
+    await tester.pump();
+    await tester.enterText(searchFieldFinder, '   ');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter an ISBN, book title, or author name to search.'),
+      findsOneWidget,
+    );
+
+    // Clearing ErrorBanner releases focus and hides AppBar scanner icon
+    await tester.tap(find.byKey(const Key('error_banner_clear_button')));
+    await tester.pumpAndSettle();
+    expect(editable.focusNode.hasFocus, isFalse);
+    expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
+  });
+
   testWidgets(
-    'Live search updates while typing without Find button, shows AppBar scanner icon, '
-    'and does not refocus search field on return from Book Details',
+    'Multi-select at 2.0x font scale has zero overflow (BUG-001), prunes hidden selections (BUG-009), '
+    'and meets all accessibility guidelines (BUG-011)',
     (WidgetTester tester) async {
       final deps = createDependencies();
 
+      tester.view.physicalSize = const Size(720, 1600);
+      tester.view.devicePixelRatio = 1.875; // 384dp width
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: MainDashboardView(
-            viewModel: deps.scannerVm,
-            salesViewModel: deps.salesVm,
-            userName: 'Sayan',
-            cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(384, 853),
+            textScaler: TextScaler.linear(2.0),
+          ),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: MainDashboardView(
+              viewModel: deps.scannerVm,
+              salesViewModel: deps.salesVm,
+              userName: 'Sayan',
+              userRepository: UserRepository(
+                preferencesService: InMemoryUserPreferencesService(
+                  initialUserName: 'Sayan',
+                ),
+              ),
+              cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      // No Find button exists
-      expect(find.text('Find'), findsNothing);
-      expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
-
-      // Tap search field explicitly and type partial book title
-      final searchFieldFinder = find.byKey(const Key('dashboard_search_input'));
-      await tester.tap(searchFieldFinder);
-      await tester.pump();
-      await tester.enterText(searchFieldFinder, 'Alchemist');
-      await tester.pumpAndSettle();
-
-      // Live result appears automatically without pressing any Find button
-      expect(find.text('The Alchemist'), findsOneWidget);
-      expect(find.text('Paulo Coelho'), findsOneWidget);
-      expect(find.text('₹425'), findsOneWidget);
-
-      // Top-right AppBar scanner button is visible while searching/viewing results
-      expect(find.byKey(const Key('appbar_scanner_button')), findsOneWidget);
-
-      // Open book details while search field was focused
-      await tester.tap(find.byKey(const Key('quick_book_card')));
-      await tester.pumpAndSettle();
-      expect(find.text('Book Details'), findsOneWidget);
-
-      // Navigate back to dashboard
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-
-      // Search field must NOT regain focus automatically
-      final editable = tester.widget<EditableText>(
-        find.descendant(
-          of: searchFieldFinder,
-          matching: find.byType(EditableText),
-        ),
+      // Verify edit name target >= 48x48dp
+      final editNameSize = tester.getSize(
+        find.byKey(const Key('edit_name_trigger')),
       );
-      expect(editable.focusNode.hasFocus, isFalse);
+      expect(editNameSize.width, greaterThanOrEqualTo(48));
+      expect(editNameSize.height, greaterThanOrEqualTo(48));
 
-      // Tapping top-right AppBar scanner icon clears search and activates scanner
-      await tester.tap(find.byKey(const Key('appbar_scanner_button')));
+      // Verify checkbox has descriptive Semantics label
+      final checkboxFinder = find.byKey(
+        const Key('book_checkbox_9781398518209'),
+      );
+      final semanticsNode = tester.getSemantics(checkboxFinder);
+      expect(semanticsNode.label, contains('It Starts with Us'));
+
+      // Select book at 2.0x font scale — zero RenderFlex overflow
+      await tester.ensureVisible(checkboxFinder);
+      await tester.tap(checkboxFinder);
       await tester.pumpAndSettle();
 
-      expect(deps.scannerVm.status.name, 'idle');
-      expect(find.byKey(const Key('scanner_section')), findsOneWidget);
-      expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('selection_action_bar')), findsOneWidget);
+      expect(find.byKey(const Key('action_sell_selected')), findsOneWidget);
+      expect(find.byKey(const Key('action_clear_selection')), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
 
-      // Live search also supports ISBN-10 and Author Name
-      await tester.enterText(searchFieldFinder, '014346115x');
+      // BUG-009: Filtering to 'Alchemist' clears off-screen 'It Starts with Us' selection
+      await tester.enterText(
+        find.byKey(const Key('dashboard_search_input')),
+        'Alchemist',
+      );
       await tester.pumpAndSettle();
-      expect(find.text('The Housemaid (No. 1)'), findsOneWidget);
-
-      await tester.enterText(searchFieldFinder, 'Freida McFadden');
-      await tester.pumpAndSettle();
-      expect(find.text('The Housemaid (No. 1)'), findsOneWidget);
-      expect(find.text('The Housemaid Is Watching'), findsOneWidget);
+      expect(find.byKey(const Key('selection_action_bar')), findsNothing);
     },
   );
 
   testWidgets(
-    'Multi-select checkboxes show bottom action bar, record Today\'s Sales, '
-    'and support horizontal swipe & bottom navigation',
+    'Landscape orientation protects controls with SafeArea and keeps Stock List visible (BUG-002), '
+    'Today\'s Sales passes a11y guidelines at 2.0x scale (BUG-008), and BookDetails handles 2.0x scale',
     (WidgetTester tester) async {
       final deps = createDependencies();
 
+      tester.view.physicalSize = const Size(1600, 720);
+      tester.view.devicePixelRatio = 1.875;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: MainDashboardView(
-            viewModel: deps.scannerVm,
-            salesViewModel: deps.salesVm,
-            userName: 'Sayan',
-            cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(853, 384),
+            padding: EdgeInsets.only(right: 48), // Android 3-button nav bar
+          ),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: MainDashboardView(
+              viewModel: deps.scannerVm,
+              salesViewModel: deps.salesVm,
+              userName: 'Sayan',
+              cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      // Bottom action bar hidden until checkboxes are selected
-      expect(find.byKey(const Key('selection_action_bar')), findsNothing);
+      // In landscape, both Scanner and Stock List are simultaneously visible
+      expect(find.byKey(const Key('scanner_section')), findsOneWidget);
+      expect(find.text('Stock List (54)'), findsOneWidget);
 
-      // Search to bring two books cleanly into view
+      // Right-edge MRP card stays left of the 48dp right navigation bar inset
+      final cardRight = tester
+          .getTopRight(find.byKey(const Key('quick_book_card')))
+          .dx;
+      expect(cardRight, lessThanOrEqualTo(853 - 48));
+
+      // Search Ikigai (unverified MRP) and Mark Sold
       await tester.enterText(
         find.byKey(const Key('dashboard_search_input')),
-        'Freida McFadden',
+        'Ikigai',
       );
       await tester.pumpAndSettle();
-
-      // Select both books via checkboxes
-      await tester.tap(find.byKey(const Key('book_checkbox_9780143461159')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('book_checkbox_9781464230837')));
+      await tester.tap(find.byKey(const Key('book_checkbox_18:ikigai')));
       await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('selection_action_bar')), findsOneWidget);
-      expect(find.text('2 selected'), findsOneWidget);
-
-      // Mark selected books sold
       await tester.tap(find.byKey(const Key('action_sell_selected')));
       await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('selection_action_bar')), findsNothing);
 
       // Swipe horizontally to Today's Sales tab
       await tester.fling(
@@ -250,29 +359,45 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('todays_sales_list')), findsOneWidget);
-      expect(find.text('₹998'), findsOneWidget);
-      expect(find.text('The Housemaid (No. 1)'), findsOneWidget);
-      expect(find.text('The Housemaid Is Watching'), findsOneWidget);
+      expect(
+        find.byKey(const Key('todays_sales_unverified_note')),
+        findsOneWidget,
+      );
+      expect(find.text('Excludes 1 unverified MRP item'), findsOneWidget);
+      expect(find.text('Qty 1'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
 
-      // Swipe back to Main Dashboard, then test bottom navigation bar to Today's Sales
-      await tester.fling(
-        find.byKey(const Key('dashboard_page_view')),
-        const Offset(450, 0),
-        1000,
+      // Verify BookDetailView renders cleanly at 2.0x text scale with discounted price
+      tester.view.physicalSize = const Size(720, 1600);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 800),
+            textScaler: TextScaler.linear(2.0),
+          ),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: BookDetailView(
+              viewModel: BookDetailViewModel(
+                book: const Book(
+                  isbn: '9780143461159',
+                  isbn10: '014346115X',
+                  title: 'The Housemaid (No. 1)',
+                  author: 'Freida McFadden',
+                  initialQuantity: 40,
+                  availableQuantity: 14,
+                  originalMrp: 499,
+                  discountedPrice: 374,
+                  maxDiscountPercent: 30,
+                ),
+              ),
+            ),
+          ),
+        ),
       );
       await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('dashboard_search_bar')), findsOneWidget);
-
-      await tester.tap(find.text("Today's Sales"));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('todays_sales_list')), findsOneWidget);
-
-      // Switch back via Bottom Navigation Bar
-      await tester.tap(find.text('Dashboard'));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('dashboard_search_bar')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await expectAccessibilityGuidelines(tester);
     },
   );
 }

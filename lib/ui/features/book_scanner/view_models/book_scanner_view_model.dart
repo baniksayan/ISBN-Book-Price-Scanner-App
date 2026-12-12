@@ -27,6 +27,7 @@ class BookScannerViewModel extends ChangeNotifier {
   String? _errorMessage;
   bool _isTorchOn = false;
   bool _isScannerPaused = false;
+  bool _isSearchActive = false;
   int _searchRequestCounter = 0;
 
   /// Current lookup status.
@@ -62,6 +63,9 @@ class BookScannerViewModel extends ChangeNotifier {
 
   /// Whether the live camera scanner is temporarily paused by the user.
   bool get isScannerPaused => _isScannerPaused;
+
+  /// Whether the user is currently typing or focused in manual search.
+  bool get isSearchActive => _isSearchActive;
 
   /// Number of books currently selected via checkboxes.
   int get selectedCount => _selectedKeys.length;
@@ -106,6 +110,21 @@ class BookScannerViewModel extends ChangeNotifier {
     final book = scannedBook;
     if (book == null) return '';
     return formatOriginalMrpFor(book);
+  }
+
+  /// Tracks whether the search bar is focused or holds user input so live
+  /// camera scans do not interrupt manual search.
+  void setSearchActive(bool active) {
+    if (_isSearchActive == active) return;
+    _isSearchActive = active;
+    notifyListeners();
+  }
+
+  /// Synchronizes UI torch state with hardware camera controller state.
+  void setTorchState(bool isOn) {
+    if (_isTorchOn == isOn) return;
+    _isTorchOn = isOn;
+    notifyListeners();
   }
 
   /// Loads all catalog books into [stockBooks].
@@ -153,13 +172,18 @@ class BookScannerViewModel extends ChangeNotifier {
 
   /// Handles raw barcode values emitted by the live camera scanner.
   ///
-  /// Debounces duplicate consecutive frames for the same ISBN.
+  /// Ignores detections while paused, while manual search is active, or when
+  /// the detected code is not a valid book ISBN (e.g. 12-digit UPC-A).
   Future<void> onBarcodeDetected(String rawCode) async {
-    if (_isScannerPaused || _status == BookScannerStatus.loading) {
+    if (_isScannerPaused ||
+        _isSearchActive ||
+        _status == BookScannerStatus.loading) {
       return;
     }
     final normalized = BookRepository.normalizeIsbn(rawCode);
-    if (normalized.isEmpty) return;
+    if (!BookRepository.isBookBarcode(normalized)) {
+      return;
+    }
 
     if (normalized == _lastScannedIsbn &&
         (_status == BookScannerStatus.found ||
@@ -265,11 +289,13 @@ class BookScannerViewModel extends ChangeNotifier {
     _lastScannedIsbn = null;
     _lastQuery = null;
     _errorMessage = null;
+    _pruneHiddenSelections();
     notifyListeners();
   }
 
-  /// Toggles torch state.
+  /// Toggles torch state when camera is active.
   void toggleTorch() {
+    if (_isScannerPaused) return;
     _isTorchOn = !_isTorchOn;
     notifyListeners();
   }
@@ -277,7 +303,21 @@ class BookScannerViewModel extends ChangeNotifier {
   /// Toggles whether the camera scanner actively processes barcode frames.
   void toggleScannerPaused() {
     _isScannerPaused = !_isScannerPaused;
+    if (_isScannerPaused) {
+      _isTorchOn = false;
+    }
     notifyListeners();
+  }
+
+  void _pruneHiddenSelections() {
+    if (_selectedKeys.isEmpty) return;
+    if (_status == BookScannerStatus.notFound ||
+        _status == BookScannerStatus.error) {
+      _selectedKeys.clear();
+      return;
+    }
+    final visibleKeys = displayedBooks.map((b) => b.catalogKey).toSet();
+    _selectedKeys.retainWhere(visibleKeys.contains);
   }
 
   void _beginLoading({
@@ -299,6 +339,7 @@ class BookScannerViewModel extends ChangeNotifier {
     _lookupSource = source;
     _results = List.unmodifiable(books);
     _errorMessage = null;
+    _pruneHiddenSelections();
     notifyListeners();
   }
 
@@ -310,6 +351,7 @@ class BookScannerViewModel extends ChangeNotifier {
     _lookupSource = source;
     _results = const [];
     _errorMessage = message;
+    _pruneHiddenSelections();
     notifyListeners();
   }
 
@@ -318,6 +360,7 @@ class BookScannerViewModel extends ChangeNotifier {
     _lookupSource = source;
     _results = const [];
     _errorMessage = message;
+    _pruneHiddenSelections();
     notifyListeners();
   }
 }
