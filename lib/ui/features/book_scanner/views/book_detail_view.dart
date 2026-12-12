@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/app_theme.dart';
 import '../view_models/book_detail_view_model.dart';
 
-/// Full book details screen opened when tapping a scanned book card.
+/// Full book details screen opened when tapping a book card.
 class BookDetailView extends StatelessWidget {
   /// Creates a [BookDetailView] bound to [viewModel].
   const BookDetailView({super.key, required this.viewModel});
@@ -42,14 +42,15 @@ class BookDetailView extends StatelessWidget {
                         label: 'Discounted Price',
                         value: viewModel.discountedPriceLabel,
                         valueStyle: textTheme.titleMedium?.copyWith(
-                          color: AppTheme.successGreen,
+                          color: viewModel.hasDiscountedPrice
+                              ? AppTheme.successGreen
+                              : AppTheme.inkSecondary,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                       _DetailRow(
                         label: 'Current Discount',
-                        value:
-                            '${viewModel.appliedDiscountLabel} (Save ${viewModel.savingsLabel})',
+                        value: viewModel.appliedDiscountLabel,
                       ),
                       _DetailRow(
                         label: 'Maximum Discount',
@@ -87,36 +88,6 @@ class BookDetailView extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (viewModel.publisher.isNotEmpty ||
-                      viewModel.category.isNotEmpty ||
-                      viewModel.shelfLocation.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    _SectionCard(
-                      title: 'Catalog Info',
-                      children: [
-                        if (viewModel.publisher.isNotEmpty)
-                          _DetailRow(
-                            label: 'Publisher',
-                            value: viewModel.publisher,
-                            isLast:
-                                viewModel.category.isEmpty &&
-                                viewModel.shelfLocation.isEmpty,
-                          ),
-                        if (viewModel.category.isNotEmpty)
-                          _DetailRow(
-                            label: 'Category',
-                            value: viewModel.category,
-                            isLast: viewModel.shelfLocation.isEmpty,
-                          ),
-                        if (viewModel.shelfLocation.isNotEmpty)
-                          _DetailRow(
-                            label: 'Shelf Location',
-                            value: viewModel.shelfLocation,
-                            isLast: true,
-                          ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -156,22 +127,45 @@ class _HeaderCard extends StatelessWidget {
                 color: AppTheme.inkSecondary,
               ),
             ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceWarm,
-                borderRadius: BorderRadius.circular(8),
+            if (viewModel.isbn.isNotEmpty ||
+                (viewModel.isbn10 != null && viewModel.isbn10!.isNotEmpty)) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (viewModel.isbn.isNotEmpty)
+                    _InfoChip(label: 'ISBN-13 ${viewModel.isbn}'),
+                  if (viewModel.isbn10 != null && viewModel.isbn10!.isNotEmpty)
+                    _InfoChip(label: 'ISBN-10 ${viewModel.isbn10}'),
+                ],
               ),
-              child: Text(
-                'ISBN ${viewModel.isbn}',
-                style: textTheme.labelMedium?.copyWith(
-                  color: AppTheme.inkSecondary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
+            ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoChip extends StatelessWidget {
+  const _InfoChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceWarm,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: AppTheme.inkSecondary,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );

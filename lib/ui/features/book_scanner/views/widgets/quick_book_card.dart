@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/app_theme.dart';
 
-/// Minimalist result card displaying ONLY the book name, author, and original MRP.
+/// Minimalist result card displaying ONLY the book name, author, and original MRP,
+/// with an optional selection checkbox beside the book.
 class QuickBookCard extends StatelessWidget {
   /// Creates a [QuickBookCard].
   const QuickBookCard({
@@ -11,33 +12,66 @@ class QuickBookCard extends StatelessWidget {
     required this.author,
     required this.originalMrp,
     required this.onTap,
+    this.isSelected = false,
+    this.onSelectionChanged,
     this.onDismiss,
+    this.cardKey,
+    this.checkboxKey,
   });
 
   final String title;
   final String author;
   final String originalMrp;
   final VoidCallback onTap;
+  final bool isSelected;
+  final ValueChanged<bool>? onSelectionChanged;
   final VoidCallback? onDismiss;
+  final Key? cardKey;
+  final Key? checkboxKey;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
     return Material(
-      color: AppTheme.cardWhite,
-      elevation: 6,
-      shadowColor: Colors.black.withValues(alpha: 0.16),
-      borderRadius: BorderRadius.circular(20),
+      color: isSelected
+          ? AppTheme.accentTeal.withValues(alpha: 0.05)
+          : AppTheme.cardWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: isSelected
+              ? AppTheme.accentTeal
+              : Colors.black.withValues(alpha: 0.08),
+          width: isSelected ? 1.6 : 1.0,
+        ),
+      ),
       child: InkWell(
-        key: const Key('quick_book_card'),
+        key: cardKey ?? const Key('quick_book_card'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
+          padding: EdgeInsets.fromLTRB(
+            onSelectionChanged != null ? 8 : 20,
+            16,
+            16,
+            16,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              if (onSelectionChanged != null) ...[
+                Checkbox(
+                  key: checkboxKey,
+                  value: isSelected,
+                  activeColor: AppTheme.accentTeal,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  onChanged: (value) => onSelectionChanged!(value ?? false),
+                ),
+                const SizedBox(width: 4),
+              ],
               Expanded(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -47,13 +81,13 @@ class QuickBookCard extends StatelessWidget {
                       title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleLarge?.copyWith(
+                      style: textTheme.titleMedium?.copyWith(
                         color: AppTheme.inkPrimary,
                         fontWeight: FontWeight.w700,
                         height: 1.2,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
                     Text(
                       author,
                       maxLines: 1,
@@ -66,7 +100,7 @@ class QuickBookCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 14),
               Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -81,7 +115,7 @@ class QuickBookCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     originalMrp,
-                    style: textTheme.headlineSmall?.copyWith(
+                    style: textTheme.titleLarge?.copyWith(
                       color: AppTheme.accentTeal,
                       fontWeight: FontWeight.w800,
                     ),

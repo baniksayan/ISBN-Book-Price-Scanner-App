@@ -3,7 +3,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
-        android:label="book_store"
+        android:label="Book Store"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
