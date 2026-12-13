@@ -91,7 +91,7 @@ void main() {
 
       final initial = await catRepo.getCategories();
       expect(initial.map((c) => c.name), [
-        'Old Combine Invested Books',
+        'Old Combined Invested Books',
         'Old Personal Invested Books',
         'This Year Personal Invested Books',
         'This Year Combined Invested Books',
@@ -165,6 +165,33 @@ void main() {
       expect(saved!.initialQuantity, 10);
       expect(saved.availableQuantity, 6);
       expect(saved.soldQuantity, 4);
+    });
+
+    test('BookFormViewModel negative margin omits double minus and populates per-field errors (BUG-V3-005)', () async {
+      final bookRepo = BookRepository(
+        inventoryService: LocalBookInventoryService(),
+      );
+      final catRepo = CategoryRepository(
+        categoryService: InMemoryCategoryService(),
+      );
+      final vm = BookFormViewModel(
+        bookRepository: bookRepo,
+        categoryRepository: catRepo,
+      );
+      await vm.loadCategories();
+
+      // Empty submit sets per-field title & author errors
+      expect(await vm.save(), isNull);
+      expect(vm.titleError, 'Book title is required.');
+      expect(vm.authorError, 'Author name is required.');
+
+      // Selling below buying cost uses "Loss of ₹100" without double negative
+      vm.setTitle('Test Book');
+      vm.setAuthor('Test Author');
+      vm.setOriginalMrp('400');
+      vm.setDiscountedPrice('150');
+      vm.setBuyingPrice('250');
+      expect(vm.marginSummary, 'Loss of ₹100 per copy vs buying cost');
     });
 
     test('SalesRepository blocks selling books priced below their minimum selling floor', () async {
@@ -409,10 +436,10 @@ void main() {
       await tester.tap(find.byKey(const Key('drawer_manage_categories_item')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('category_manager_list')), findsOneWidget);
-      expect(find.text('Old Combine Invested Books'), findsOneWidget);
+      expect(find.text('Old Combined Invested Books'), findsOneWidget);
       await expectAccessibilityGuidelines(tester);
 
-      // + New Type modal shows redesigned Add Category copy, SVG, and + Save action
+      // + New Category modal shows redesigned Add Category copy, SVG, and + Save action
       await tester.tap(find.byKey(const Key('category_manager_add_button')));
       await tester.pumpAndSettle();
       expect(find.text('Add Category'), findsOneWidget);
@@ -446,7 +473,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Delete Category?'), findsOneWidget);
-      expect(find.text('Remove "Old Combine Invested Books"?'), findsOneWidget);
+      expect(
+        find.text('Remove "Old Combined Invested Books"?'),
+        findsOneWidget,
+      );
       expect(
         find.textContaining(
           'assigned book(s) will remain in your catalog as Uncategorized.',
@@ -461,7 +491,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('delete_category_close_button')));
       await tester.pumpAndSettle();
-      expect(find.text('Old Combine Invested Books'), findsOneWidget);
+      expect(find.text('Old Combined Invested Books'), findsOneWidget);
 
       await tester.tap(
         find.byKey(const Key('delete_category_old_combine_invested')),
@@ -469,7 +499,31 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('confirm_delete_category_button')));
       await tester.pumpAndSettle();
-      expect(find.text('Old Combine Invested Books'), findsNothing);
+      expect(find.text('Old Combined Invested Books'), findsNothing);
+
+      // BUG-V3-006: Duplicate category validates inline without discarding Name & Notes
+      await tester.tap(find.byKey(const Key('category_manager_add_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('category_dialog_name_input')),
+        'Old Personal Invested Books',
+      );
+      await tester.enterText(
+        find.byKey(const Key('category_dialog_desc_input')),
+        'Preserved note text',
+      );
+      await tester.tap(find.byKey(const Key('category_dialog_save_button')));
+      await tester.pumpAndSettle();
+
+      // Modal stays open with inline error AND preserved inputs
+      expect(find.text('Add Category'), findsOneWidget);
+      expect(
+        find.text('Category "Old Personal Invested Books" already exists.'),
+        findsOneWidget,
+      );
+      expect(find.text('Preserved note text'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('category_dialog_cancel_button')));
+      await tester.pumpAndSettle();
     },
   );
 }

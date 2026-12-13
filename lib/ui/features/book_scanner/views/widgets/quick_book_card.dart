@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/app_theme.dart';
 
-/// Minimalist result card displaying the book name, author, and original MRP,
-/// with clear red highlighting when the book is out of stock.
+/// Clean, modern result card displaying book title, author, Original MRP,
+/// current discount percentage, discounted price, selection checkbox, and
+/// clear red highlighting when the book is out of stock.
 class QuickBookCard extends StatelessWidget {
   /// Creates a [QuickBookCard].
   const QuickBookCard({
@@ -12,6 +13,9 @@ class QuickBookCard extends StatelessWidget {
     required this.author,
     required this.originalMrp,
     required this.onTap,
+    this.discountPercent = '0%',
+    this.discountedPrice = 'Not set',
+    this.hasDiscount = false,
     this.isInStock = true,
     this.isSelected = false,
     this.onSelectionChanged,
@@ -23,6 +27,9 @@ class QuickBookCard extends StatelessWidget {
   final String title;
   final String author;
   final String originalMrp;
+  final String discountPercent;
+  final String discountedPrice;
+  final bool hasDiscount;
   final VoidCallback onTap;
   final bool isInStock;
   final bool isSelected;
@@ -82,149 +89,231 @@ class QuickBookCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(20),
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
-                    onSelectionChanged != null ? 4 : 20,
-                    16,
+                    onSelectionChanged != null ? 4 : 18,
+                    14,
                     onDismiss != null ? 4 : 16,
-                    16,
+                    14,
                   ),
-                  child: isLargeText
-                      ? _buildStackedContent(textTheme, titleColor)
-                      : _buildRowContent(textTheme, titleColor),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  maxLines: isLargeText ? 3 : 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.titleMedium?.copyWith(
+                                    color: titleColor,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.2,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  author,
+                                  maxLines: isLargeText ? 2 : 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    color: AppTheme.inkSecondary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (onDismiss != null)
+                            IconButton(
+                              key: const Key('dismiss_quick_card_button'),
+                              onPressed: onDismiss,
+                              tooltip: 'Clear scanned book',
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 20,
+                                color: AppTheme.inkSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (!isInStock) ...[
+                        const SizedBox(height: 8),
+                        const Align(
+                          alignment: Alignment.centerLeft,
+                          child: _OutOfStockLabel(),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      _PricingStrip(
+                        originalMrp: originalMrp,
+                        discountPercent: discountPercent,
+                        discountedPrice: discountedPrice,
+                        hasDiscount: hasDiscount,
+                        isInStock: isInStock,
+                        isLargeText: isLargeText,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-          if (onDismiss != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: IconButton(
-                key: const Key('dismiss_quick_card_button'),
-                onPressed: onDismiss,
-                tooltip: 'Clear scanned book',
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: const Icon(
-                  Icons.close_rounded,
-                  size: 20,
-                  color: AppTheme.inkSecondary,
-                ),
-              ),
-            ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildRowContent(TextTheme textTheme, Color titleColor) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.titleMedium?.copyWith(
-                  color: titleColor,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                author,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.bodyMedium?.copyWith(
-                  color: AppTheme.inkSecondary,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              if (!isInStock) ...[
-                const SizedBox(height: 6),
-                const _OutOfStockLabel(),
+class _PricingStrip extends StatelessWidget {
+  const _PricingStrip({
+    required this.originalMrp,
+    required this.discountPercent,
+    required this.discountedPrice,
+    required this.hasDiscount,
+    required this.isInStock,
+    required this.isLargeText,
+  });
+
+  final String originalMrp;
+  final String discountPercent;
+  final String discountedPrice;
+  final bool hasDiscount;
+  final bool isInStock;
+  final bool isLargeText;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final hasSetDiscountPrice = discountedPrice != 'Not set';
+    final effectiveAccent = isInStock
+        ? AppTheme.accentTeal
+        : AppTheme.dangerRed;
+
+    final mrpColumn = _PriceMetric(
+      label: 'Original MRP',
+      child: Text(
+        originalMrp,
+        style: textTheme.titleSmall?.copyWith(
+          color: hasDiscount
+              ? AppTheme.inkSecondary
+              : (isInStock ? AppTheme.inkPrimary : AppTheme.dangerRed),
+          fontWeight: FontWeight.w700,
+          decoration: hasDiscount && originalMrp != 'Not verified'
+              ? TextDecoration.lineThrough
+              : null,
+        ),
+      ),
+    );
+
+    final discountColumn = _PriceMetric(
+      label: 'Current Discount',
+      crossAxisAlignment: isLargeText
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: hasDiscount
+              ? AppTheme.successGreen.withValues(alpha: 0.12)
+              : AppTheme.inkSecondary.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          discountPercent,
+          style: textTheme.labelSmall?.copyWith(
+            color: hasDiscount
+                ? AppTheme.successGreenText
+                : AppTheme.inkSecondary,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
+
+    final discountedColumn = _PriceMetric(
+      label: 'Discounted Price',
+      crossAxisAlignment: isLargeText
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.end,
+      child: Text(
+        discountedPrice,
+        style: textTheme.titleMedium?.copyWith(
+          color: hasSetDiscountPrice ? effectiveAccent : AppTheme.inkSecondary,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceWarm,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
+      ),
+      child: isLargeText
+          ? Wrap(
+              spacing: 16,
+              runSpacing: 10,
+              children: [mrpColumn, discountColumn, discountedColumn],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(child: mrpColumn),
+                const SizedBox(width: 6),
+                Expanded(child: discountColumn),
+                const SizedBox(width: 6),
+                Expanded(child: discountedColumn),
               ],
-            ],
-          ),
-        ),
-        const SizedBox(width: 12),
-        Flexible(
-          flex: 0,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                'Original MRP',
-                style: textTheme.labelSmall?.copyWith(
-                  color: AppTheme.inkSecondary,
-                  letterSpacing: 0.2,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                originalMrp,
-                style: textTheme.titleLarge?.copyWith(
-                  color: isInStock ? AppTheme.accentTeal : AppTheme.dangerRed,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+            ),
     );
   }
+}
 
-  Widget _buildStackedContent(TextTheme textTheme, Color titleColor) {
+class _PriceMetric extends StatelessWidget {
+  const _PriceMetric({
+    required this.label,
+    required this.child,
+    this.crossAxisAlignment = CrossAxisAlignment.start,
+  });
+
+  final String label;
+  final Widget child;
+  final CrossAxisAlignment crossAxisAlignment;
+
+  @override
+  Widget build(BuildContext context) {
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: crossAxisAlignment,
       children: [
         Text(
-          title,
-          style: textTheme.titleMedium?.copyWith(
-            color: titleColor,
-            fontWeight: FontWeight.w700,
-            height: 1.2,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          author,
-          style: textTheme.bodyMedium?.copyWith(
+          label,
+          maxLines: 2,
+          textAlign: crossAxisAlignment == CrossAxisAlignment.center
+              ? TextAlign.center
+              : (crossAxisAlignment == CrossAxisAlignment.end
+                    ? TextAlign.end
+                    : TextAlign.start),
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
             color: AppTheme.inkSecondary,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w600,
           ),
         ),
-        if (!isInStock) ...[
-          const SizedBox(height: 6),
-          const _OutOfStockLabel(),
-        ],
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              'Original MRP',
-              style: textTheme.labelSmall?.copyWith(
-                color: AppTheme.inkSecondary,
-              ),
-            ),
-            Text(
-              originalMrp,
-              style: textTheme.titleLarge?.copyWith(
-                color: isInStock ? AppTheme.accentTeal : AppTheme.dangerRed,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-        ),
+        const SizedBox(height: 3),
+        child,
       ],
     );
   }

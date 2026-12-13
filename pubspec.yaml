@@ -72,6 +72,12 @@ flutter:
     - assets/add_category_illustration.svg
     - assets/delete_category_illustration.svg
     - assets/remove_book_illustration.svg
+    - assets/fonts/Roboto-Regular.ttf
+    - assets/fonts/Roboto-Bold.ttf
+    - assets/fonts/Roboto-Italic.ttf
+    - assets/fonts/Roboto-BoldItalic.ttf
+    - assets/fonts/WorkSans-Regular.ttf
+    - assets/fonts/Hind-Regular.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -11,9 +11,10 @@ typedef CategoryFormResult = ({String name, String description});
 /// with top SVG illustration, outlined fields, and side-by-side actions.
 class CategoryFormDialog extends StatefulWidget {
   /// Creates a [CategoryFormDialog].
-  const CategoryFormDialog({super.key, this.existing});
+  const CategoryFormDialog({super.key, this.existing, this.validateDuplicate});
 
   final BookCategory? existing;
+  final String? Function(String trimmedName)? validateDuplicate;
 
   @override
   State<CategoryFormDialog> createState() => _CategoryFormDialogState();
@@ -50,6 +51,11 @@ class _CategoryFormDialogState extends State<CategoryFormDialog> {
     final trimmed = _nameController.text.trim();
     if (trimmed.isEmpty) {
       setState(() => _error = 'Category name cannot be empty.');
+      return;
+    }
+    final duplicateError = widget.validateDuplicate?.call(trimmed);
+    if (duplicateError != null) {
+      setState(() => _error = duplicateError);
       return;
     }
     Navigator.of(context).pop<CategoryFormResult>((
@@ -179,12 +185,17 @@ class _CategoryFormDialogState extends State<CategoryFormDialog> {
                       autofocus: true,
                       textCapitalization: TextCapitalization.words,
                       textInputAction: TextInputAction.next,
+                      onChanged: (_) {
+                        if (_error != null) {
+                          setState(() => _error = null);
+                        }
+                      },
                       style: textTheme.bodyLarge?.copyWith(
                         color: AppTheme.inkPrimary,
                         fontWeight: FontWeight.w600,
                       ),
                       decoration: InputDecoration(
-                        hintText: 'e.g. Old Combine Invested Books',
+                        hintText: 'e.g. Old Combined Invested Books',
                         errorText: _error,
                         filled: true,
                         fillColor: const Color(0xFFFAFDFD),
@@ -232,11 +243,6 @@ class _CategoryFormDialogState extends State<CategoryFormDialog> {
                           ),
                         ),
                       ),
-                      onChanged: (_) {
-                        if (_error != null) {
-                          setState(() => _error = null);
-                        }
-                      },
                     ),
                     const SizedBox(height: 16),
                     Text(

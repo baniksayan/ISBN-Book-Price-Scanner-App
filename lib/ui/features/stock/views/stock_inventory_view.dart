@@ -15,12 +15,14 @@ class StockInventoryView extends StatefulWidget {
     required this.onOpenBookDetails,
     this.onToggleSelection,
     this.onAddBook,
+    this.onEditBook,
   });
 
   final StockInventoryViewModel viewModel;
   final ValueChanged<Book> onOpenBookDetails;
   final ValueChanged<Book>? onToggleSelection;
   final VoidCallback? onAddBook;
+  final ValueChanged<Book>? onEditBook;
 
   @override
   State<StockInventoryView> createState() => _StockInventoryViewState();
@@ -105,8 +107,11 @@ class _StockInventoryViewState extends State<StockInventoryView> {
                           )
                         : LayoutBuilder(
                             builder: (context, constraints) {
+                              final isLargeText =
+                                  MediaQuery.textScalerOf(context).scale(16) >=
+                                  22;
                               final isWide = constraints.maxWidth >= 620;
-                              if (!isWide) {
+                              if (!isWide || isLargeText) {
                                 return ListView.separated(
                                   key: const Key('stock_inventory_list'),
                                   keyboardDismissBehavior:
@@ -140,7 +145,7 @@ class _StockInventoryViewState extends State<StockInventoryView> {
                                       crossAxisCount: 2,
                                       mainAxisSpacing: 10,
                                       crossAxisSpacing: 10,
-                                      mainAxisExtent: 152,
+                                      mainAxisExtent: 196,
                                     ),
                                 itemCount: books.length,
                                 itemBuilder: (context, index) =>
@@ -162,6 +167,7 @@ class _StockInventoryViewState extends State<StockInventoryView> {
     return _StockBookCard(
       book: book,
       mrpLabel: vm.formatOriginalMrpFor(book),
+      discountedPriceLabel: vm.formatDiscountedPriceFor(book),
       stockLabel: vm.formatStockLabel(book),
       isSelected: vm.isBookSelected(book),
       onSelectionChanged: (_) {
@@ -172,6 +178,7 @@ class _StockInventoryViewState extends State<StockInventoryView> {
         }
       },
       onTap: () => widget.onOpenBookDetails(book),
+      onEdit: widget.onEditBook != null ? () => widget.onEditBook!(book) : null,
     );
   }
 }
@@ -221,15 +228,22 @@ class _StockSearchBar extends StatelessWidget {
               ),
             ),
             if (controller.text.isNotEmpty)
-              IconButton(
-                key: const Key('stock_clear_search_button'),
-                onPressed: onClear,
-                tooltip: 'Clear stock search',
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: const Icon(
-                  Icons.close_rounded,
-                  size: 20,
-                  color: AppTheme.inkSecondary,
+              Semantics(
+                label: 'Clear stock search',
+                button: true,
+                child: IconButton(
+                  key: const Key('stock_clear_search_button'),
+                  onPressed: onClear,
+                  tooltip: 'Clear stock search',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: AppTheme.inkSecondary,
+                  ),
                 ),
               ),
           ],
@@ -268,7 +282,7 @@ class _StockSummaryAndFilters extends StatelessWidget {
                 ChoiceChip(
                   key: const Key('stock_filter_in_stock'),
                   label: Text(
-                    'In Stock (${viewModel.formattedTotalCopies} copies)',
+                    'In Stock (${viewModel.formattedTotalCopies} ${viewModel.totalAvailableCopies == 1 ? 'copy' : 'copies'})',
                   ),
                   selected: viewModel.filter == StockFilter.inStock,
                   onSelected: (_) => viewModel.setFilter(StockFilter.inStock),
@@ -322,18 +336,22 @@ class _StockBookCard extends StatelessWidget {
   const _StockBookCard({
     required this.book,
     required this.mrpLabel,
+    this.discountedPriceLabel,
     required this.stockLabel,
     required this.isSelected,
     required this.onSelectionChanged,
     required this.onTap,
+    this.onEdit,
   });
 
   final Book book;
   final String mrpLabel;
+  final String? discountedPriceLabel;
   final String stockLabel;
   final bool isSelected;
   final ValueChanged<bool> onSelectionChanged;
   final VoidCallback onTap;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -472,14 +490,16 @@ class _StockBookCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
-                            'Original MRP',
+                            discountedPriceLabel != null
+                                ? 'Sell Price'
+                                : 'Original MRP',
                             style: textTheme.labelSmall?.copyWith(
                               color: AppTheme.inkSecondary,
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            mrpLabel,
+                            discountedPriceLabel ?? mrpLabel,
                             style: textTheme.titleMedium?.copyWith(
                               color: inStock
                                   ? AppTheme.accentTeal
@@ -487,6 +507,31 @@ class _StockBookCard extends StatelessWidget {
                               fontWeight: FontWeight.w800,
                             ),
                           ),
+                          if (discountedPriceLabel != null)
+                            Text(
+                              'MRP $mrpLabel',
+                              style: textTheme.labelSmall?.copyWith(
+                                color: AppTheme.inkSecondary,
+                                decoration: TextDecoration.lineThrough,
+                              ),
+                            ),
+                          if (onEdit != null) ...[
+                            const SizedBox(height: 4),
+                            IconButton(
+                              key: Key('stock_edit_${book.catalogKey}'),
+                              onPressed: onEdit,
+                              tooltip: 'Edit ${book.title}',
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              icon: const Icon(
+                                Icons.edit_outlined,
+                                size: 18,
+                                color: AppTheme.inkSecondary,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ],

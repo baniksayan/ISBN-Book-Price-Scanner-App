@@ -237,7 +237,13 @@ class _TodaysSalesViewState extends State<TodaysSalesView> {
                             qtyLabel: viewModel.formatCount(sales[i].quantity),
                             priceLabel: viewModel.formatRecordPrice(sales[i]),
                             baselinePriceLabel:
-                                sales[i].hasManualPriceAdjustment
+                                (sales[i].hasManualPriceAdjustment &&
+                                    sales[i].baselineListedPrice != null &&
+                                    sales[i].effectiveUnitPrice != null &&
+                                    (sales[i].baselineListedPrice! -
+                                                sales[i].effectiveUnitPrice!)
+                                            .abs() >
+                                        0.009)
                                 ? viewModel.formatCurrencyAmount(
                                     sales[i].baselineListedPrice! *
                                         sales[i].quantity,
@@ -570,7 +576,7 @@ class _InsightsGrid extends StatelessWidget {
           title: 'Most Frequently Sold',
           value: overall.mostFrequentBook!.title,
           subtitle:
-              '${viewModel.formatCount(overall.mostFrequentBook!.copiesSold)} copies sold',
+              '${viewModel.formatCount(overall.mostFrequentBook!.copiesSold)} ${overall.mostFrequentBook!.copiesSold == 1 ? 'copy' : 'copies'} sold',
         ),
       if (overall.bestRevenueBook != null)
         _InsightCard(
@@ -585,7 +591,7 @@ class _InsightsGrid extends StatelessWidget {
           title: 'Peak Sales Day',
           value: viewModel.formatDateLabel(overall.peakDay!.date),
           subtitle:
-              '${viewModel.formatCount(overall.peakDay!.copiesSold)} copies sold',
+              '${viewModel.formatCount(overall.peakDay!.copiesSold)} ${overall.peakDay!.copiesSold == 1 ? 'copy' : 'copies'} sold',
         ),
       if (overall.peakHour != null)
         _InsightCard(
@@ -594,7 +600,7 @@ class _InsightsGrid extends StatelessWidget {
           value: viewModel.formatHourSlot(overall.peakHour!.hour),
           subtitle: overall.peakTimeOfDay != null
               ? 'Best period: ${overall.peakTimeOfDay!.label}'
-              : '${viewModel.formatCount(overall.peakHour!.copiesSold)} copies',
+              : '${viewModel.formatCount(overall.peakHour!.copiesSold)} ${overall.peakHour!.copiesSold == 1 ? 'copy' : 'copies'}',
         ),
     ];
 

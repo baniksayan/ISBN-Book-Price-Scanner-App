@@ -105,6 +105,26 @@ class BookScannerViewModel extends ChangeNotifier {
     return formatPrice(mrp, currencySymbol: book.currencySymbol);
   }
 
+  /// Formats the Discounted Price label for any [book] using shared rules.
+  String formatDiscountedPriceFor(Book book) {
+    final discounted = book.discountedPrice;
+    if (discounted == null) return 'Not set';
+    return formatPrice(discounted, currencySymbol: book.currencySymbol);
+  }
+
+  /// Formats the current discount percentage label for any [book].
+  String formatDiscountPercentFor(Book book) {
+    if (book.originalMrp == null || book.originalMrp! <= 0) {
+      return book.discountedPrice == null ? 'N/A' : '0%';
+    }
+    final pct = book.appliedDiscountPercent ?? 0;
+    if (pct <= 0) return '0%';
+    final formatted = pct == pct.roundToDouble()
+        ? pct.toStringAsFixed(0)
+        : pct.toStringAsFixed(1);
+    return '$formatted% off';
+  }
+
   /// Formatted Original MRP for [scannedBook].
   String get formattedOriginalMrp {
     final book = scannedBook;

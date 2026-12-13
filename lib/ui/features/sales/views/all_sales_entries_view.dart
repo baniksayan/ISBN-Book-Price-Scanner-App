@@ -81,7 +81,7 @@ class _AllSalesEntriesViewState extends State<AllSalesEntriesView> {
             : filteredBooks.length;
 
         return Scaffold(
-          appBar: AppBar(title: Text('All Sales (${vm.activeScopeLabel})')),
+          appBar: AppBar(title: Text('All Sales • ${vm.activeScopeLabel}')),
           body: SafeArea(
             top: false,
             child: Center(
@@ -138,13 +138,17 @@ class _AllSalesEntriesViewState extends State<AllSalesEntriesView> {
                               hintText: 'Search sold book, author, or ISBN...',
                               prefixIcon: const Icon(Icons.search_rounded),
                               suffixIcon: _query.isNotEmpty
-                                  ? IconButton(
-                                      tooltip: 'Clear search',
-                                      onPressed: () {
-                                        _searchController.clear();
-                                        setState(() => _query = '');
-                                      },
-                                      icon: const Icon(Icons.close_rounded),
+                                  ? Semantics(
+                                      label: 'Clear search',
+                                      button: true,
+                                      child: IconButton(
+                                        tooltip: 'Clear search',
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          setState(() => _query = '');
+                                        },
+                                        icon: const Icon(Icons.close_rounded),
+                                      ),
                                     )
                                   : null,
                               filled: true,
@@ -212,10 +216,18 @@ class _AllSalesEntriesViewState extends State<AllSalesEntriesView> {
                                 }
 
                                 final record = filteredBills[index];
-                                final baseline = record.hasManualPriceAdjustment
+                                final baselinePrice =
+                                    record.baselineListedPrice;
+                                final baseline =
+                                    (record.hasManualPriceAdjustment &&
+                                        baselinePrice != null &&
+                                        record.effectiveUnitPrice != null &&
+                                        (baselinePrice -
+                                                    record.effectiveUnitPrice!)
+                                                .abs() >
+                                            0.009)
                                     ? vm.formatCurrencyAmount(
-                                        record.baselineListedPrice! *
-                                            record.quantity,
+                                        baselinePrice * record.quantity,
                                         symbol: record.currencySymbol,
                                       )
                                     : null;

@@ -51,7 +51,14 @@ class _LoadingSplashViewState extends State<LoadingSplashView> {
     final textTheme = Theme.of(context).textTheme;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+        systemNavigationBarColor: Color(0xFF0E2933),
+        systemNavigationBarDividerColor: Color(0xFF0E2933),
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
       child: Scaffold(
         backgroundColor: const Color(0xFF0E2933),
         body: StoreOnboardingBackdrop(
@@ -70,22 +77,8 @@ class _LoadingSplashViewState extends State<LoadingSplashView> {
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 360),
-                        child: Container(
-                          padding: const EdgeInsets.fromLTRB(24, 30, 24, 26),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(28),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.16),
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.22),
-                                blurRadius: 28,
-                                offset: const Offset(0, 14),
-                              ),
-                            ],
-                          ),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [

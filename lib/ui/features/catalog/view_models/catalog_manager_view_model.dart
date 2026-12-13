@@ -46,6 +46,11 @@ class CatalogManagerViewModel extends ChangeNotifier {
     (sum, b) => sum + (b.buyingPrice ?? 0) * b.initialQuantity,
   );
 
+  double get unsoldStockCost => _allBooks.fold<double>(
+    0,
+    (sum, b) => sum + (b.buyingPrice ?? 0) * b.availableQuantity,
+  );
+
   String get formattedTotalTitles =>
       IndianNumberFormatter.formatInt(totalTitlesCount);
 
@@ -54,6 +59,9 @@ class CatalogManagerViewModel extends ChangeNotifier {
 
   String get formattedTotalInvestment =>
       IndianNumberFormatter.formatCurrency(totalCostInvestment);
+
+  String get formattedUnsoldStockCost =>
+      IndianNumberFormatter.formatCurrency(unsoldStockCost);
 
   /// Loads catalog books and dynamic categories offline.
   Future<void> loadCatalog() async {

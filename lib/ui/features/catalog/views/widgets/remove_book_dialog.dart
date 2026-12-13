@@ -65,25 +65,6 @@ class RemoveBookDialog extends StatelessWidget {
           elevation: 12,
           child: Stack(
             children: [
-              Positioned(
-                top: -48,
-                left: -48,
-                child: IgnorePointer(
-                  child: Container(
-                    width: 220,
-                    height: 180,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          const Color(0xFFFEE2E2).withValues(alpha: 0.72),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
               SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
                 child: Column(

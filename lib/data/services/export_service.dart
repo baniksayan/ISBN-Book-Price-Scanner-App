@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:excel/excel.dart';
+import 'package:flutter/services.dart' show ByteData, rootBundle;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -60,6 +61,53 @@ class LocalExportService implements ExportService {
 
   final Future<Directory> Function() _directoryProvider;
   final Future<void> Function(String path, String subject) _shareFileCallback;
+  static Future<pw.ThemeData?>? _cachedPdfThemeFuture;
+
+  static Future<ByteData?> _loadFontBytes(String assetPath) async {
+    try {
+      return await rootBundle.load(assetPath);
+    } catch (_) {
+      final file = File(assetPath);
+      if (await file.exists()) {
+        final bytes = await file.readAsBytes();
+        return ByteData.sublistView(bytes);
+      }
+      return null;
+    }
+  }
+
+  static Future<pw.ThemeData?> _loadPdfTheme() {
+    return _cachedPdfThemeFuture ??= () async {
+      final regularData = await _loadFontBytes(
+        'assets/fonts/Roboto-Regular.ttf',
+      );
+      final boldData = await _loadFontBytes('assets/fonts/Roboto-Bold.ttf');
+      if (regularData == null || boldData == null) {
+        return null;
+      }
+      final italicData = await _loadFontBytes('assets/fonts/Roboto-Italic.ttf');
+      final boldItalicData = await _loadFontBytes(
+        'assets/fonts/Roboto-BoldItalic.ttf',
+      );
+      final workSansData = await _loadFontBytes(
+        'assets/fonts/WorkSans-Regular.ttf',
+      );
+      final hindData = await _loadFontBytes('assets/fonts/Hind-Regular.ttf');
+
+      final fallbacks = <pw.Font>[
+        if (workSansData != null) pw.Font.ttf(workSansData),
+        if (hindData != null) pw.Font.ttf(hindData),
+      ];
+
+      return pw.ThemeData.withFont(
+        base: pw.Font.ttf(regularData),
+        bold: pw.Font.ttf(boldData),
+        italic: italicData != null ? pw.Font.ttf(italicData) : null,
+        boldItalic: boldItalicData != null ? pw.Font.ttf(boldItalicData) : null,
+        fontFallback: fallbacks,
+      );
+    }();
+  }
 
   static Future<void> _defaultShareFile(String path, String subject) async {
     await SharePlus.instance.share(
@@ -142,7 +190,9 @@ class LocalExportService implements ExportService {
     List<ActivityLog> logs, {
     String? filterSummary,
   }) async {
-    final pdf = pw.Document();
+    final pdfTheme = await _loadPdfTheme();
+    final hasUnicode = pdfTheme != null;
+    final pdf = pw.Document(theme: pdfTheme);
 
     pdf.addPage(
       pw.MultiPage(
@@ -150,7 +200,9 @@ class LocalExportService implements ExportService {
         margin: const pw.EdgeInsets.all(28),
         build: (context) => [
           pw.Text(
-            'Book Store - Offline Activity Logs',
+            hasUnicode
+                ? 'Book Store • Offline Activity Logs'
+                : 'Book Store - Offline Activity Logs',
             style: pw.TextStyle(
               fontSize: 18,
               fontWeight: pw.FontWeight.bold,
@@ -159,13 +211,15 @@ class LocalExportService implements ExportService {
           ),
           pw.SizedBox(height: 4),
           pw.Text(
-            'Generated: ${_formatDateTime(DateTime.now())}  |  Entries: ${IndianNumberFormatter.formatInt(logs.length)}',
+            hasUnicode
+                ? 'Generated: ${_formatDateTime(DateTime.now())}  •  Entries: ${IndianNumberFormatter.formatInt(logs.length)}'
+                : 'Generated: ${_formatDateTime(DateTime.now())}  |  Entries: ${IndianNumberFormatter.formatInt(logs.length)}',
             style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
           ),
           if (filterSummary != null && filterSummary.trim().isNotEmpty) ...[
             pw.SizedBox(height: 2),
             pw.Text(
-              'Filter: ${_sanitizeForPdf(filterSummary)}',
+              'Filter: ${_formatPdfText(filterSummary, hasUnicode: hasUnicode)}',
               style: const pw.TextStyle(
                 fontSize: 9.5,
                 color: PdfColors.grey700,
@@ -200,9 +254,9 @@ class LocalExportService implements ExportService {
                   [
                     _formatDateTime(log.timestamp),
                     log.category.name.toUpperCase(),
-                    _sanitizeForPdf(log.action),
-                    _sanitizeForPdf(log.details),
-                    _sanitizeForPdf(log.reason),
+                    _formatPdfText(log.action, hasUnicode: hasUnicode),
+                    _formatPdfText(log.details, hasUnicode: hasUnicode),
+                    _formatPdfText(log.reason, hasUnicode: hasUnicode),
                   ],
               ],
             ),
@@ -219,10 +273,13 @@ class LocalExportService implements ExportService {
     required String scopeLabel,
     required List<SaleRecord> records,
   }) async {
-    final pdf = pw.Document();
+    final pdfTheme = await _loadPdfTheme();
+    final hasUnicode = pdfTheme != null;
+    final pdf = pw.Document(theme: pdfTheme);
+    final currencySymbol = hasUnicode ? '₹' : 'Rs. ';
 
     final formattedRevenue =
-        'Rs. ${IndianNumberFormatter.formatNumber(summary.totalVerifiedRevenue)}';
+        '$currencySymbol${IndianNumberFormatter.formatNumber(summary.totalVerifiedRevenue)}';
     final formattedCopies = IndianNumberFormatter.formatInt(
       summary.totalCopiesSold,
     );
@@ -233,7 +290,9 @@ class LocalExportService implements ExportService {
         margin: const pw.EdgeInsets.all(28),
         build: (context) => [
           pw.Text(
-            'Book Store - Sales Analytics Report',
+            hasUnicode
+                ? 'Book Store • Sales Analytics Report'
+                : 'Book Store - Sales Analytics Report',
             style: pw.TextStyle(
               fontSize: 18,
               fontWeight: pw.FontWeight.bold,
@@ -242,8 +301,11 @@ class LocalExportService implements ExportService {
           ),
           pw.SizedBox(height: 4),
           pw.Text(
-            _sanitizeForPdf(
-              'Scope: $scopeLabel  |  Generated: ${_formatDateTime(DateTime.now())}',
+            _formatPdfText(
+              hasUnicode
+                  ? 'Scope: $scopeLabel  •  Generated: ${_formatDateTime(DateTime.now())}'
+                  : 'Scope: $scopeLabel  |  Generated: ${_formatDateTime(DateTime.now())}',
+              hasUnicode: hasUnicode,
             ),
             style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
           ),
@@ -267,12 +329,14 @@ class LocalExportService implements ExportService {
                 ),
                 pw.SizedBox(height: 6),
                 pw.Text(
-                  'Total Copies Sold: $formattedCopies  |  Verified Revenue: $formattedRevenue  |  Active Days: ${IndianNumberFormatter.formatInt(summary.activeSellingDays)}',
+                  hasUnicode
+                      ? 'Total Copies Sold: $formattedCopies  •  Verified Revenue: $formattedRevenue  •  Active Days: ${IndianNumberFormatter.formatInt(summary.activeSellingDays)}'
+                      : 'Total Copies Sold: $formattedCopies  |  Verified Revenue: $formattedRevenue  |  Active Days: ${IndianNumberFormatter.formatInt(summary.activeSellingDays)}',
                   style: const pw.TextStyle(fontSize: 10),
                 ),
                 if (summary.unverifiedCopiesCount > 0)
                   pw.Text(
-                    'Note: Revenue excludes ${IndianNumberFormatter.formatInt(summary.unverifiedCopiesCount)} unverified MRP item(s).',
+                    'Note: Revenue excludes ${IndianNumberFormatter.formatInt(summary.unverifiedCopiesCount)} unverified MRP ${_copyNoun(summary.unverifiedCopiesCount)}.',
                     style: const pw.TextStyle(
                       fontSize: 9,
                       color: PdfColors.orange800,
@@ -281,23 +345,24 @@ class LocalExportService implements ExportService {
                 pw.SizedBox(height: 4),
                 if (summary.mostFrequentBook != null)
                   pw.Text(
-                    'Most Frequently Sold Book: ${_sanitizeForPdf(summary.mostFrequentBook!.title)} (${IndianNumberFormatter.formatInt(summary.mostFrequentBook!.copiesSold)} copies)',
+                    'Most Frequently Sold Book: ${_formatPdfText(summary.mostFrequentBook!.title, hasUnicode: hasUnicode)} (${_copyCountLabel(summary.mostFrequentBook!.copiesSold)})',
                     style: const pw.TextStyle(fontSize: 10),
                   ),
                 if (summary.peakDay != null)
                   pw.Text(
-                    'Peak Sales Day: ${_formatDate(summary.peakDay!.date)} (${IndianNumberFormatter.formatInt(summary.peakDay!.copiesSold)} copies)',
+                    'Peak Sales Day: ${_formatDate(summary.peakDay!.date)} (${_copyCountLabel(summary.peakDay!.copiesSold)})',
                     style: const pw.TextStyle(fontSize: 10),
                   ),
                 if (summary.peakHour != null)
                   pw.Text(
-                    'Peak Sales Hour: ${_formatHourRange(summary.peakHour!.hour)} (${IndianNumberFormatter.formatInt(summary.peakHour!.copiesSold)} copies)',
+                    'Peak Sales Hour: ${_formatHourRange(summary.peakHour!.hour)} (${_copyCountLabel(summary.peakHour!.copiesSold)})',
                     style: const pw.TextStyle(fontSize: 10),
                   ),
                 if (summary.peakTimeOfDay != null)
                   pw.Text(
-                    _sanitizeForPdf(
+                    _formatPdfText(
                       'Best Time of Day: ${summary.peakTimeOfDay!.label} (${summary.peakTimeOfDay!.hourRangeLabel})',
+                      hasUnicode: hasUnicode,
                     ),
                     style: const pw.TextStyle(fontSize: 10),
                   ),
@@ -331,12 +396,12 @@ class LocalExportService implements ExportService {
               data: [
                 for (final stat in summary.bookBreakdown)
                   [
-                    _sanitizeForPdf(stat.title),
-                    _sanitizeForPdf(stat.author),
+                    _formatPdfText(stat.title, hasUnicode: hasUnicode),
+                    _formatPdfText(stat.author, hasUnicode: hasUnicode),
                     IndianNumberFormatter.formatInt(stat.copiesSold),
                     stat.unverifiedCopies > 0 && stat.verifiedRevenue == 0
                         ? 'Not verified'
-                        : 'Rs. ${IndianNumberFormatter.formatNumber(stat.verifiedRevenue)}',
+                        : '$currencySymbol${IndianNumberFormatter.formatNumber(stat.verifiedRevenue)}',
                   ],
               ],
             ),
@@ -367,7 +432,7 @@ class LocalExportService implements ExportService {
                   [
                     _formatDate(day.date),
                     IndianNumberFormatter.formatInt(day.copiesSold),
-                    'Rs. ${IndianNumberFormatter.formatNumber(day.verifiedRevenue)}',
+                    '$currencySymbol${IndianNumberFormatter.formatNumber(day.verifiedRevenue)}',
                   ],
               ],
             ),
@@ -405,16 +470,16 @@ class LocalExportService implements ExportService {
                 for (final r in records)
                   [
                     _formatDateTime(r.soldAt),
-                    _sanitizeForPdf(r.title),
+                    _formatPdfText(r.title, hasUnicode: hasUnicode),
                     IndianNumberFormatter.formatInt(r.quantity),
                     r.unitMrp != null
-                        ? 'Rs. ${IndianNumberFormatter.formatNumber(r.unitMrp!)}'
+                        ? '$currencySymbol${IndianNumberFormatter.formatNumber(r.unitMrp!)}'
                         : '-',
                     r.effectiveUnitPrice != null
-                        ? 'Rs. ${IndianNumberFormatter.formatNumber(r.effectiveUnitPrice!)}'
+                        ? '$currencySymbol${IndianNumberFormatter.formatNumber(r.effectiveUnitPrice!)}'
                         : 'Not verified',
                     r.effectiveUnitPrice != null
-                        ? 'Rs. ${IndianNumberFormatter.formatNumber(r.lineTotal)}'
+                        ? '$currencySymbol${IndianNumberFormatter.formatNumber(r.lineTotal)}'
                         : 'Not verified',
                   ],
               ],
@@ -500,14 +565,25 @@ class LocalExportService implements ExportService {
     return file.path;
   }
 
-  static String _sanitizeForPdf(String input) {
+  static String _formatPdfText(String input, {required bool hasUnicode}) {
+    if (hasUnicode) {
+      // Strip non-printable ASCII control chars except tab/newline while preserving
+      // full Unicode (Rupee symbol, bullets, arrows, accented Latin, Devanagari).
+      return input.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'), '');
+    }
     return input
         .replaceAll('₹', 'Rs. ')
         .replaceAll('•', '-')
         .replaceAll('—', '-')
         .replaceAll('–', '-')
+        .replaceAll('→', '->')
         .replaceAll(RegExp(r'[^\x20-\x7E]'), '');
   }
+
+  static String _copyNoun(int count) => count == 1 ? 'copy' : 'copies';
+
+  static String _copyCountLabel(int count) =>
+      '${IndianNumberFormatter.formatInt(count)} ${_copyNoun(count)}';
 
   static String _formatDate(DateTime d) {
     final y = d.year.toString().padLeft(4, '0');

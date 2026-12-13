@@ -14,6 +14,7 @@ class SaleRecord {
     this.unitBuyingPrice,
     this.unitMinSellingPrice,
     this.currencySymbol = '₹',
+    this.isPriceEdited = false,
     required this.quantity,
     required this.soldAt,
   });
@@ -35,6 +36,7 @@ class SaleRecord {
       unitBuyingPrice: (json['unit_buying_price'] as num?)?.toDouble(),
       unitMinSellingPrice: (json['unit_min_selling_price'] as num?)?.toDouble(),
       currencySymbol: json['currency_symbol'] as String? ?? '₹',
+      isPriceEdited: json['is_price_edited'] as bool? ?? false,
       quantity: (json['quantity'] as num?)?.toInt() ?? 1,
       soldAt:
           DateTime.tryParse(json['sold_at'] as String? ?? '') ?? DateTime.now(),
@@ -60,6 +62,10 @@ class SaleRecord {
   final double? unitMinSellingPrice;
 
   final String currencySymbol;
+
+  /// Whether the cashier manually edited this bill's unit selling price after checkout.
+  final bool isPriceEdited;
+
   final int quantity;
   final DateTime soldAt;
 
@@ -69,8 +75,9 @@ class SaleRecord {
   /// Original listed price prior to manual adjustment, if available.
   double? get baselineListedPrice => catalogSellingPrice ?? unitMrp;
 
-  /// Whether the billed price differs from the originally listed catalog price.
+  /// Whether the billed price was manually adjusted or differs from catalog listed price.
   bool get hasManualPriceAdjustment {
+    if (isPriceEdited) return true;
     final billed = unitSellingPrice;
     final baseline = catalogSellingPrice;
     if (billed == null || baseline == null) return false;
@@ -94,6 +101,7 @@ class SaleRecord {
     Object? unitBuyingPrice = _unset,
     Object? unitMinSellingPrice = _unset,
     String? currencySymbol,
+    bool? isPriceEdited,
     int? quantity,
     DateTime? soldAt,
   }) {
@@ -118,6 +126,7 @@ class SaleRecord {
           ? this.unitMinSellingPrice
           : unitMinSellingPrice as double?,
       currencySymbol: currencySymbol ?? this.currencySymbol,
+      isPriceEdited: isPriceEdited ?? this.isPriceEdited,
       quantity: quantity ?? this.quantity,
       soldAt: soldAt ?? this.soldAt,
     );
@@ -140,6 +149,7 @@ class SaleRecord {
       if (unitMinSellingPrice != null)
         'unit_min_selling_price': unitMinSellingPrice,
       'currency_symbol': currencySymbol,
+      if (isPriceEdited) 'is_price_edited': true,
       'quantity': quantity,
       'sold_at': soldAt.toIso8601String(),
     };

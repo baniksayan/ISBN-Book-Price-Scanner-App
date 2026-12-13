@@ -65,12 +65,109 @@ class BookFormViewModel extends ChangeNotifier {
   String _shelfLocation = '';
   bool _isLoadingCategories = false;
   bool _isSaving = false;
+  bool _attemptedSubmit = false;
   String? _formError;
 
   bool get isEditing => _isEditing;
   bool get isLoadingCategories => _isLoadingCategories;
   bool get isSaving => _isSaving;
   String? get formError => _formError;
+
+  String? get titleError => !_attemptedSubmit || _title.trim().isNotEmpty
+      ? null
+      : 'Book title is required.';
+
+  String? get authorError => !_attemptedSubmit || _author.trim().isNotEmpty
+      ? null
+      : 'Author name is required.';
+
+  String? get isbn13Error {
+    if (!_attemptedSubmit) return null;
+    final norm13 = BookRepository.normalizeIsbn(_isbn13);
+    if (norm13.isNotEmpty &&
+        (!BookRepository.isValidIsbn(norm13) || norm13.length != 13)) {
+      return 'Valid 13 digits required.';
+    }
+    return null;
+  }
+
+  String? get isbn10Error {
+    if (!_attemptedSubmit) return null;
+    final norm10 = BookRepository.normalizeIsbn(_isbn10);
+    if (norm10.isNotEmpty &&
+        (!BookRepository.isValidIsbn(norm10) || norm10.length != 10)) {
+      return 'Valid 10 chars required.';
+    }
+    return null;
+  }
+
+  String? get mrpError {
+    if (!_attemptedSubmit) return null;
+    if (_originalMrpText.trim().isNotEmpty && parsedOriginalMrp == null) {
+      return 'Invalid amount.';
+    }
+    return null;
+  }
+
+  String? get discountedPriceError {
+    if (!_attemptedSubmit) return null;
+    if (_discountedPriceText.trim().isNotEmpty &&
+        parsedDiscountedPrice == null) {
+      return 'Invalid amount.';
+    }
+    final mrp = parsedOriginalMrp;
+    final discounted = parsedDiscountedPrice;
+    if (mrp != null && discounted != null && discounted > mrp) {
+      return 'Exceeds MRP.';
+    }
+    return null;
+  }
+
+  String? get buyingPriceError {
+    if (!_attemptedSubmit) return null;
+    if (_buyingPriceText.trim().isNotEmpty && parsedBuyingPrice == null) {
+      return 'Invalid cost.';
+    }
+    return null;
+  }
+
+  String? get minFloorError {
+    if (!_attemptedSubmit) return null;
+    if (_minSellingPriceText.trim().isNotEmpty &&
+        parsedMinSellingPrice == null) {
+      return 'Invalid floor.';
+    }
+    if (isSellingBelowMinimumFloor) {
+      return 'Above sell price.';
+    }
+    return null;
+  }
+
+  String? get totalQtyError {
+    if (!_attemptedSubmit) return null;
+    final total = parsedTotalQty;
+    if (total == null || total < 0) return 'Min 0.';
+    return null;
+  }
+
+  String? get soldQtyError {
+    if (!_attemptedSubmit) return null;
+    final sold = parsedSoldQty;
+    if (sold == null || sold < 0) return 'Min 0.';
+    return null;
+  }
+
+  String? get remainingQtyError {
+    if (!_attemptedSubmit) return null;
+    final remaining = parsedRemainingQty;
+    if (remaining == null || remaining < 0) return 'Min 0.';
+    final total = parsedTotalQty;
+    final sold = parsedSoldQty;
+    if (total != null && sold != null && sold + remaining != total) {
+      return 'Check sum.';
+    }
+    return null;
+  }
 
   List<BookCategory> get categories => List.unmodifiable(_categories);
   String get title => _title;
@@ -182,7 +279,7 @@ class BookFormViewModel extends ChangeNotifier {
     final margin = estimatedUnitMargin;
     if (margin == null) return null;
     final absFormatted = IndianNumberFormatter.formatCurrency(margin.abs());
-    if (margin < 0) return 'Loss of -$absFormatted per copy vs buying cost';
+    if (margin < 0) return 'Loss of $absFormatted per copy vs buying cost';
     return 'Est. profit +$absFormatted per copy vs buying cost';
   }
 
@@ -394,6 +491,7 @@ class BookFormViewModel extends ChangeNotifier {
 
   /// Validates every field and saves the dynamic [Book] offline.
   Future<Book?> save() async {
+    _attemptedSubmit = true;
     final validationError = validate();
     if (validationError != null) {
       _formError = validationError;

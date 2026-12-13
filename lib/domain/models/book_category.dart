@@ -74,7 +74,7 @@ List<BookCategory> buildStarterBookCategories({DateTime? now}) {
   return [
     BookCategory(
       id: 'old_combine_invested',
-      name: 'Old Combine Invested Books',
+      name: 'Old Combined Invested Books',
       description: 'Previous cycle shared / combined investment inventory',
       colorValue: 0xFF1F4E5F,
       createdAt: stamp,

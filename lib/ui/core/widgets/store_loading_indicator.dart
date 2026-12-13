@@ -38,7 +38,7 @@ class StoreOnboardingBackdrop extends StatelessWidget {
                   gradient: RadialGradient(
                     colors: [
                       const Color(0xFFFBBF24).withValues(alpha: 0.14),
-                      Colors.transparent,
+                      const Color(0x00FBBF24),
                     ],
                   ),
                 ),
@@ -57,7 +57,7 @@ class StoreOnboardingBackdrop extends StatelessWidget {
                   gradient: RadialGradient(
                     colors: [
                       const Color(0xFF5EEAD4).withValues(alpha: 0.14),
-                      Colors.transparent,
+                      const Color(0x005EEAD4),
                     ],
                   ),
                 ),

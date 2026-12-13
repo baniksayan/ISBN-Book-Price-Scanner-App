@@ -137,6 +137,7 @@ class SalesRepository {
             unitSellingPrice: newUnitSellingPrice,
             catalogSellingPrice:
                 item.catalogSellingPrice ?? item.effectiveUnitPrice,
+            isPriceEdited: true,
           );
         })
         .toList(growable: false);

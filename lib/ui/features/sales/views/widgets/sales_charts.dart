@@ -602,18 +602,19 @@ class TimeOfDaySalesChart extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                Flexible(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      'Customer Purchase Times',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: AppTheme.inkPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Customer Purchase Times',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: AppTheme.inkPrimary,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
@@ -719,16 +720,18 @@ class _HorizontalBarRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final isLargeText = MediaQuery.textScalerOf(context).scale(14) >= 20;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: Text(
                 label,
-                maxLines: 1,
+                maxLines: isLargeText ? 2 : 1,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.bodyMedium?.copyWith(
                   color: AppTheme.inkPrimary,

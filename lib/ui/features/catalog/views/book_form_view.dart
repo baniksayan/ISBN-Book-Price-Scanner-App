@@ -26,6 +26,7 @@ class BookFormView extends StatefulWidget {
 }
 
 class _BookFormViewState extends State<BookFormView> {
+  late final ScrollController _scrollController;
   late final TextEditingController _titleController;
   late final TextEditingController _authorController;
   late final TextEditingController _isbn13Controller;
@@ -41,6 +42,7 @@ class _BookFormViewState extends State<BookFormView> {
   @override
   void initState() {
     super.initState();
+    _scrollController = ScrollController();
     final vm = widget.viewModel;
     _titleController = TextEditingController(text: vm.title);
     _authorController = TextEditingController(text: vm.author);
@@ -62,6 +64,7 @@ class _BookFormViewState extends State<BookFormView> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _titleController.dispose();
     _authorController.dispose();
     _isbn13Controller.dispose();
@@ -107,9 +110,16 @@ class _BookFormViewState extends State<BookFormView> {
   }
 
   Future<void> _openQuickAddCategory() async {
+    final existing = widget.viewModel.categories;
     final result = await showDialog<CategoryFormResult>(
       context: context,
-      builder: (_) => const CategoryFormDialog(),
+      builder: (_) => CategoryFormDialog(
+        validateDuplicate: (trimmedName) {
+          final norm = trimmedName.toLowerCase();
+          final dup = existing.any((c) => c.name.trim().toLowerCase() == norm);
+          return dup ? 'Category "$trimmedName" already exists.' : null;
+        },
+      ),
     );
     if (result == null || !mounted) return;
     await widget.viewModel.addDynamicCategory(
@@ -121,8 +131,15 @@ class _BookFormViewState extends State<BookFormView> {
   Future<void> _handleSave() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final saved = await widget.viewModel.save();
-    if (saved != null && mounted) {
+    if (!mounted) return;
+    if (saved != null) {
       Navigator.of(context).pop(saved);
+    } else if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOut,
+      );
     }
   }
 
@@ -145,6 +162,7 @@ class _BookFormViewState extends State<BookFormView> {
                 constraints: const BoxConstraints(maxWidth: 760),
                 child: SingleChildScrollView(
                   key: const Key('book_form_scroll_view'),
+                  controller: _scrollController,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -166,11 +184,12 @@ class _BookFormViewState extends State<BookFormView> {
                             controller: _titleController,
                             onChanged: vm.setTitle,
                             textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'Book Title *',
                               hintText: 'e.g. The Psychology of Money',
-                              prefixIcon: Icon(Icons.menu_book_rounded),
-                              border: OutlineInputBorder(),
+                              errorText: vm.titleError,
+                              prefixIcon: const Icon(Icons.menu_book_rounded),
+                              border: const OutlineInputBorder(),
                             ),
                           ),
                           const SizedBox(height: 14),
@@ -179,11 +198,14 @@ class _BookFormViewState extends State<BookFormView> {
                             controller: _authorController,
                             onChanged: vm.setAuthor,
                             textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'Author Name *',
                               hintText: 'e.g. Morgan Housel',
-                              prefixIcon: Icon(Icons.person_outline_rounded),
-                              border: OutlineInputBorder(),
+                              errorText: vm.authorError,
+                              prefixIcon: const Icon(
+                                Icons.person_outline_rounded,
+                              ),
+                              border: const OutlineInputBorder(),
                             ),
                           ),
                           const SizedBox(height: 14),
@@ -223,11 +245,12 @@ class _BookFormViewState extends State<BookFormView> {
                                 _syncController(_isbn10Controller, derived10);
                               }
                             },
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'ISBN-13 (Primary Barcode)',
                               hintText: 'e.g. 9780143461159',
-                              prefixIcon: Icon(Icons.qr_code_2_rounded),
-                              border: OutlineInputBorder(),
+                              errorText: vm.isbn13Error,
+                              prefixIcon: const Icon(Icons.qr_code_2_rounded),
+                              border: const OutlineInputBorder(),
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -242,11 +265,12 @@ class _BookFormViewState extends State<BookFormView> {
                                 _syncController(_isbn13Controller, derived13);
                               }
                             },
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'ISBN-10',
                               hintText: 'e.g. 014346115X',
-                              prefixIcon: Icon(Icons.tag_rounded),
-                              border: OutlineInputBorder(),
+                              errorText: vm.isbn10Error,
+                              prefixIcon: const Icon(Icons.tag_rounded),
+                              border: const OutlineInputBorder(),
                             ),
                           ),
                         ],
@@ -266,10 +290,11 @@ class _BookFormViewState extends State<BookFormView> {
                                         decimal: true,
                                       ),
                                   onChanged: vm.setOriginalMrp,
-                                  decoration: const InputDecoration(
+                                  decoration: InputDecoration(
                                     labelText: 'Original MRP (₹)',
                                     hintText: 'e.g. 499',
-                                    border: OutlineInputBorder(),
+                                    errorText: vm.mrpError,
+                                    border: const OutlineInputBorder(),
                                   ),
                                 ),
                               ),
@@ -285,10 +310,11 @@ class _BookFormViewState extends State<BookFormView> {
                                         decimal: true,
                                       ),
                                   onChanged: vm.setDiscountedPrice,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Discounted Price (₹)',
+                                  decoration: InputDecoration(
+                                    labelText: 'Discount Price (₹)',
                                     hintText: 'e.g. 399',
-                                    border: OutlineInputBorder(),
+                                    errorText: vm.discountedPriceError,
+                                    border: const OutlineInputBorder(),
                                   ),
                                 ),
                               ),
@@ -355,10 +381,11 @@ class _BookFormViewState extends State<BookFormView> {
                                         decimal: true,
                                       ),
                                   onChanged: vm.setBuyingPrice,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Our Buying Price (₹)',
+                                  decoration: InputDecoration(
+                                    labelText: 'Buying Cost (₹)',
                                     hintText: 'Cost price',
-                                    border: OutlineInputBorder(),
+                                    errorText: vm.buyingPriceError,
+                                    border: const OutlineInputBorder(),
                                   ),
                                 ),
                               ),
@@ -372,10 +399,11 @@ class _BookFormViewState extends State<BookFormView> {
                                         decimal: true,
                                       ),
                                   onChanged: vm.setMinSellingPrice,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Min Selling Floor (₹)',
+                                  decoration: InputDecoration(
+                                    labelText: 'Min Floor (₹)',
                                     hintText: 'e.g. 50',
-                                    border: OutlineInputBorder(),
+                                    errorText: vm.minFloorError,
+                                    border: const OutlineInputBorder(),
                                   ),
                                 ),
                               ),
@@ -460,9 +488,10 @@ class _BookFormViewState extends State<BookFormView> {
                                       nextRem,
                                     );
                                   },
-                                  decoration: const InputDecoration(
+                                  decoration: InputDecoration(
                                     labelText: 'Total Qty',
-                                    border: OutlineInputBorder(),
+                                    errorText: vm.totalQtyError,
+                                    border: const OutlineInputBorder(),
                                   ),
                                 ),
                               ),
@@ -479,9 +508,10 @@ class _BookFormViewState extends State<BookFormView> {
                                       nextRem,
                                     );
                                   },
-                                  decoration: const InputDecoration(
+                                  decoration: InputDecoration(
                                     labelText: 'Sold Qty',
-                                    border: OutlineInputBorder(),
+                                    errorText: vm.soldQtyError,
+                                    border: const OutlineInputBorder(),
                                   ),
                                 ),
                               ),
@@ -500,9 +530,10 @@ class _BookFormViewState extends State<BookFormView> {
                                       nextSold,
                                     );
                                   },
-                                  decoration: const InputDecoration(
-                                    labelText: 'Remaining Qty',
-                                    border: OutlineInputBorder(),
+                                  decoration: InputDecoration(
+                                    labelText: 'Left Qty',
+                                    errorText: vm.remainingQtyError,
+                                    border: const OutlineInputBorder(),
                                   ),
                                 ),
                               ),
@@ -586,10 +617,13 @@ class _CategorySelectorRow extends StatelessWidget {
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Category',
-              prefixIcon: Icon(Icons.category_outlined),
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 15,
+              ),
               border: OutlineInputBorder(),
             ),
-            hint: Text(isLoading ? 'Loading categories...' : 'Select category'),
+            hint: Text(isLoading ? 'Loading...' : 'Select category'),
             items: [
               for (final name in names)
                 DropdownMenuItem<String>(

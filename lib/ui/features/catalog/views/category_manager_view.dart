@@ -26,13 +26,24 @@ class _CategoryManagerViewState extends State<CategoryManagerView> {
   }
 
   Future<void> _openEditor({BookCategory? existing}) async {
+    final vm = widget.viewModel;
     final result = await showDialog<CategoryFormResult>(
       context: context,
-      builder: (_) => CategoryFormDialog(existing: existing),
+      builder: (_) => CategoryFormDialog(
+        existing: existing,
+        validateDuplicate: (trimmedName) {
+          final normalized = trimmedName.toLowerCase();
+          final duplicate = vm.summaries.any(
+            (s) =>
+                s.category.id != existing?.id &&
+                s.category.name.trim().toLowerCase() == normalized,
+          );
+          return duplicate ? 'Category "$trimmedName" already exists.' : null;
+        },
+      ),
     );
     if (result == null || !mounted) return;
 
-    final vm = widget.viewModel;
     final ok = existing == null
         ? await vm.createCategory(
                 name: result.name,
@@ -47,8 +58,13 @@ class _CategoryManagerViewState extends State<CategoryManagerView> {
 
     if (!ok && vm.errorMessage != null && mounted) {
       ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(vm.errorMessage!)));
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 4),
+            content: Text(vm.errorMessage!),
+          ),
+        );
     }
   }
 
@@ -87,7 +103,7 @@ class _CategoryManagerViewState extends State<CategoryManagerView> {
                     foregroundColor: Colors.white,
                   ),
                   icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('New Type'),
+                  label: const Text('New Category'),
                 ),
               ),
             ],

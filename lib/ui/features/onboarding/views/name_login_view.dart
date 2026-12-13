@@ -44,7 +44,14 @@ class _NameLoginViewState extends State<NameLoginView> {
     final textTheme = Theme.of(context).textTheme;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark,
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: AppTheme.surfaceWarm,
+        systemNavigationBarDividerColor: AppTheme.surfaceWarm,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
       child: ListenableBuilder(
         listenable: widget.viewModel,
         builder: (context, _) {

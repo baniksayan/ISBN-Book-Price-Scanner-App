@@ -100,6 +100,19 @@ class StockInventoryViewModel extends ChangeNotifier {
     );
   }
 
+  /// Formats discounted selling price using Indian numbering rules if available.
+  String? formatDiscountedPriceFor(Book book) {
+    final sell = book.discountedPrice;
+    if (sell == null) return null;
+    if (book.originalMrp != null && (sell - book.originalMrp!).abs() < 0.01) {
+      return null;
+    }
+    return IndianNumberFormatter.formatCurrency(
+      sell,
+      symbol: book.currencySymbol,
+    );
+  }
+
   /// Formats remaining copies cleanly in Indian format.
   String formatStockLabel(Book book) {
     if (!book.isInStock) return 'Out of stock';

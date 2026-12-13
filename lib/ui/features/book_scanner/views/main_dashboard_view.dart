@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../../data/repositories/activity_log_repository.dart';
@@ -88,15 +89,22 @@ class _MainDashboardViewState extends State<MainDashboardView>
   final FocusNode _searchFocusNode = FocusNode();
   final PageController _pageController = PageController();
   final ScrollController _dashboardScrollController = ScrollController();
+  final GlobalKey _scannerWidgetKey = GlobalKey();
 
   int _currentPage = 0;
   bool _isSearchFocused = false;
+  bool _isRouteObscured = false;
+  bool _isCameraResuming = false;
+  bool _scannerPulseActive = false;
+  bool? _lastTabletLayout;
   late String? _activeUserName = widget.userName;
   MobileScannerException? _cameraError;
   bool _isTorchSupported = true;
   bool _openedAppSettingsForCamera = false;
   Future<void> _cameraOpQueue = Future<void>.value();
   Timer? _searchLogDebounce;
+  Timer? _cameraSyncDebounce;
+  Timer? _scannerPulseTimer;
   String? _lastLoggedQuery;
 
   @override
@@ -145,6 +153,8 @@ class _MainDashboardViewState extends State<MainDashboardView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _searchLogDebounce?.cancel();
+    _cameraSyncDebounce?.cancel();
+    _scannerPulseTimer?.cancel();
     _searchFocusNode.removeListener(_handleSearchFocusChange);
     _searchFocusNode.dispose();
     _searchController.dispose();
@@ -157,14 +167,29 @@ class _MainDashboardViewState extends State<MainDashboardView>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Only auto-retry camera when returning from App Settings so dismissing a
-    // first-launch permission prompt does not burn Android's 2-strike budget (BUG-018).
-    if (state == AppLifecycleState.resumed && _openedAppSettingsForCamera) {
-      _openedAppSettingsForCamera = false;
-      if (_currentPage == 0 &&
-          !widget.viewModel.isScannerPaused &&
-          _cameraError != null) {
-        _retryCamera();
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      if (widget.cameraPreviewBuilder == null) {
+        widget.viewModel.setTorchState(false);
+        _stopCameraSafely();
+      }
+      return;
+    }
+
+    if (state == AppLifecycleState.resumed) {
+      if (_openedAppSettingsForCamera) {
+        _openedAppSettingsForCamera = false;
+        if (_currentPage == 0 &&
+            !widget.viewModel.isScannerPaused &&
+            _cameraError != null) {
+          _retryCamera();
+        }
+        return;
+      }
+      // Only auto-resume a previously permitted session; never auto-retry a
+      // permission error on resume so we do not burn Android's prompt budget (BUG-018).
+      if (_cameraError == null && _shouldCameraBeActiveNow()) {
+        _scheduleCameraSync(delay: const Duration(milliseconds: 140));
       }
     }
   }
@@ -183,6 +208,71 @@ class _MainDashboardViewState extends State<MainDashboardView>
     );
   }
 
+  void _showSnack(
+    String message, {
+    Duration duration = const Duration(seconds: 4),
+  }) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          duration: duration,
+          behavior: SnackBarBehavior.floating,
+          content: Text(message),
+        ),
+      );
+  }
+
+  bool get _isDashboardSearchActive {
+    final vm = widget.viewModel;
+    return _currentPage == 0 &&
+        (_isSearchFocused ||
+            _searchController.text.isNotEmpty ||
+            vm.lookupSource == BookLookupSource.manualSearch ||
+            vm.status != BookScannerStatus.idle);
+  }
+
+  bool _isTabletViewport() {
+    if (!mounted) return false;
+    return MediaQuery.sizeOf(context).width >= 680;
+  }
+
+  bool _shouldCameraBeActiveNow() {
+    if (!mounted || widget.cameraPreviewBuilder != null) return false;
+    if (_isRouteObscured || _currentPage != 0) return false;
+    if (widget.viewModel.isScannerPaused || _cameraError != null) return false;
+    // On compact phones, typing/viewing manual search hides the inline scanner card;
+    // on tablets, the left-pane scanner stays visible alongside search results.
+    if (!_isTabletViewport() && widget.viewModel.isSearchActive) {
+      return false;
+    }
+    return true;
+  }
+
+  void _scheduleCameraSync({
+    Duration delay = const Duration(milliseconds: 90),
+    bool forceRestart = false,
+  }) {
+    if (widget.cameraPreviewBuilder != null || _scannerController == null) {
+      return;
+    }
+    _cameraSyncDebounce?.cancel();
+    _cameraSyncDebounce = Timer(delay, () {
+      if (!mounted) return;
+      if (_shouldCameraBeActiveNow()) {
+        if (forceRestart) {
+          _restartCameraSafely();
+        } else {
+          _startCameraSafely();
+        }
+      } else {
+        widget.viewModel.setTorchState(false);
+        _stopCameraSafely();
+      }
+    });
+  }
+
   Future<void> _enqueueCameraOp(Future<void> Function() op) {
     _cameraOpQueue = _cameraOpQueue
         .then((_) async {
@@ -196,15 +286,50 @@ class _MainDashboardViewState extends State<MainDashboardView>
   Future<void> _startCameraSafely() {
     return _enqueueCameraOp(() async {
       final controller = _scannerController;
-      if (!mounted || controller == null) return;
+      if (!mounted || controller == null || !_shouldCameraBeActiveNow()) {
+        return;
+      }
       if (controller.value.isRunning || controller.value.isStarting) return;
+      if (mounted) setState(() => _isCameraResuming = true);
       try {
         await controller.start();
       } on MobileScannerException catch (e) {
         if (mounted) {
           setState(() => _cameraError = e);
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        if (mounted) {
+          setState(() => _isCameraResuming = false);
+        }
+      }
+    });
+  }
+
+  Future<void> _restartCameraSafely() {
+    return _enqueueCameraOp(() async {
+      final controller = _scannerController;
+      if (!mounted || controller == null || !_shouldCameraBeActiveNow()) {
+        return;
+      }
+      if (mounted) setState(() => _isCameraResuming = true);
+      try {
+        if (controller.value.isRunning || controller.value.isStarting) {
+          await controller.stop();
+        }
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted || !_shouldCameraBeActiveNow()) return;
+        await controller.start();
+      } on MobileScannerException catch (e) {
+        if (mounted) {
+          setState(() => _cameraError = e);
+        }
+      } catch (_) {
+      } finally {
+        if (mounted) {
+          setState(() => _isCameraResuming = false);
+        }
+      }
     });
   }
 
@@ -231,11 +356,13 @@ class _MainDashboardViewState extends State<MainDashboardView>
     final torchSupported = state.torchState != TorchState.unavailable;
     final errorChanged = _cameraError != state.error;
     final torchSupportChanged = _isTorchSupported != torchSupported;
+    final resumingFinished = _isCameraResuming && state.isRunning;
 
-    if (errorChanged || torchSupportChanged) {
+    if (errorChanged || torchSupportChanged || resumingFinished) {
       setState(() {
         _cameraError = state.error;
         _isTorchSupported = torchSupported;
+        if (resumingFinished) _isCameraResuming = false;
       });
     }
   }
@@ -243,6 +370,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
   void _handleSearchFocusChange() {
     if (!mounted) return;
     final focused = _searchFocusNode.hasFocus;
+    final wasSearchActive = widget.viewModel.isSearchActive;
     final active = focused || _searchController.text.isNotEmpty;
     widget.viewModel.setSearchActive(active);
     setState(() {
@@ -250,10 +378,16 @@ class _MainDashboardViewState extends State<MainDashboardView>
     });
 
     if (_currentPage == 0 && !widget.viewModel.isScannerPaused) {
-      if (active) {
-        _stopCameraSafely();
-      } else if (_cameraError == null) {
-        _startCameraSafely();
+      if (!_isTabletViewport()) {
+        if (active) {
+          _scheduleCameraSync(delay: const Duration(milliseconds: 50));
+        } else if (wasSearchActive && _cameraError == null) {
+          // Wait until MobileScanner remounts before starting camera surface (BUG-V3-003).
+          _scheduleCameraSync(
+            delay: const Duration(milliseconds: 140),
+            forceRestart: true,
+          );
+        }
       }
     }
   }
@@ -303,7 +437,10 @@ class _MainDashboardViewState extends State<MainDashboardView>
         reason: 'User tapped Pause camera button',
       );
     } else {
-      await _startCameraSafely();
+      _scheduleCameraSync(
+        delay: const Duration(milliseconds: 100),
+        forceRestart: true,
+      );
       _logActivity(
         category: ActivityCategory.camera,
         action: 'Resumed barcode scanner',
@@ -336,6 +473,12 @@ class _MainDashboardViewState extends State<MainDashboardView>
   }
 
   Future<void> _activateScanner() async {
+    final wasAlreadyLive =
+        _currentPage == 0 &&
+        !_isDashboardSearchActive &&
+        !widget.viewModel.isScannerPaused &&
+        _cameraError == null;
+
     _dismissKeyboard();
     _searchLogDebounce?.cancel();
     _searchController.clear();
@@ -343,6 +486,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
     widget.viewModel.clearScan();
 
     if (_currentPage != 0) {
+      ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
       await _pageController.animateToPage(
         0,
         duration: const Duration(milliseconds: 240),
@@ -353,13 +497,29 @@ class _MainDashboardViewState extends State<MainDashboardView>
     if (widget.viewModel.isScannerPaused) {
       widget.viewModel.toggleScannerPaused();
     }
-    await _startCameraSafely();
+    _scheduleCameraSync(
+      delay: const Duration(milliseconds: 110),
+      forceRestart: !wasAlreadyLive,
+    );
 
     if (_dashboardScrollController.hasClients) {
       await _dashboardScrollController.animateTo(
         0,
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
+      );
+    }
+
+    if (wasAlreadyLive && mounted) {
+      unawaited(HapticFeedback.selectionClick());
+      _scannerPulseTimer?.cancel();
+      setState(() => _scannerPulseActive = true);
+      _scannerPulseTimer = Timer(const Duration(milliseconds: 650), () {
+        if (mounted) setState(() => _scannerPulseActive = false);
+      });
+      _showSnack(
+        'Scanner active — point camera at an ISBN barcode.',
+        duration: const Duration(seconds: 2),
       );
     }
 
@@ -397,6 +557,30 @@ class _MainDashboardViewState extends State<MainDashboardView>
     }
   }
 
+  Future<Book?> _quickSellBookFromDetails(Book book) async {
+    final result = await widget.salesViewModel.recordSalesForBooks([book]);
+    await widget.viewModel.refreshAfterStockChange();
+    await widget.stockViewModel.refreshAfterStockChange();
+
+    if (result.recordedCount > 0) {
+      _logActivity(
+        category: ActivityCategory.sale,
+        action: 'Marked 1 book(s) sold',
+        details: book.title,
+        reason: 'Quick sell directly from Book Details',
+      );
+      for (final b in widget.stockViewModel.allBooks) {
+        if (b.catalogKey == book.catalogKey) return b;
+      }
+      return book.copyWith(
+        availableQuantity: book.availableQuantity > 0
+            ? book.availableQuantity - 1
+            : 0,
+      );
+    }
+    return null;
+  }
+
   Future<void> _openBookDetails(Book book, {required String source}) async {
     ScaffoldMessenger.of(context).clearSnackBars();
 
@@ -413,14 +597,15 @@ class _MainDashboardViewState extends State<MainDashboardView>
     );
 
     try {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) =>
-              BookDetailView(viewModel: BookDetailViewModel(book: book)),
+      await _pushRouteWhileCameraPaused<void>(
+        (_) => BookDetailView(
+          viewModel: BookDetailViewModel(book: book),
+          onMarkOneSold: _quickSellBookFromDetails,
         ),
       );
     } finally {
       if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           _searchFocusNode.unfocus();
@@ -484,15 +669,28 @@ class _MainDashboardViewState extends State<MainDashboardView>
   }
 
   void _clearSearchAndResults({bool unfocus = true}) {
+    final wasSearchBlocked =
+        !_isTabletViewport() && widget.viewModel.isSearchActive;
     _searchLogDebounce?.cancel();
     _lastLoggedQuery = null;
     if (unfocus) {
       _dismissKeyboard();
     }
     _searchController.clear();
-    widget.viewModel.setSearchActive(!unfocus && _searchFocusNode.hasFocus);
+    final stillActive = !unfocus && _searchFocusNode.hasFocus;
+    widget.viewModel.setSearchActive(stillActive);
     widget.viewModel.clearScan();
     setState(() {});
+    if (wasSearchBlocked &&
+        !stillActive &&
+        _currentPage == 0 &&
+        !widget.viewModel.isScannerPaused &&
+        _cameraError == null) {
+      _scheduleCameraSync(
+        delay: const Duration(milliseconds: 140),
+        forceRestart: true,
+      );
+    }
     _logActivity(
       category: ActivityCategory.search,
       action: 'Cleared search / scan result',
@@ -503,16 +701,19 @@ class _MainDashboardViewState extends State<MainDashboardView>
 
   Future<void> _onPageChanged(int index) async {
     _dismissKeyboard();
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     setState(() => _currentPage = index);
 
     if (index == 0 &&
         !widget.viewModel.isScannerPaused &&
-        !widget.viewModel.isSearchActive &&
-        _cameraError == null) {
-      await _startCameraSafely();
+        _shouldCameraBeActiveNow()) {
+      _scheduleCameraSync(
+        delay: const Duration(milliseconds: 120),
+        forceRestart: true,
+      );
     } else {
       widget.viewModel.setTorchState(false);
-      await _stopCameraSafely();
+      _scheduleCameraSync(delay: Duration.zero);
     }
 
     const tabNames = ['Dashboard', 'Stock Inventory', 'Sales & Analytics'];
@@ -526,6 +727,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
 
   void _switchTab(int index) {
     if (index == _currentPage) return;
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     _pageController.animateToPage(
       index,
       duration: const Duration(milliseconds: 260),
@@ -615,9 +817,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
           'Recorded ${IndianNumberFormatter.formatInt(result.recordedCount)} ${result.recordedCount == 1 ? 'book' : 'books'} in Sales.';
     }
 
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    _showSnack(message);
   }
 
   Future<void> _handleConfirmUndoSale(SaleRecord record) async {
@@ -633,15 +833,9 @@ class _MainDashboardViewState extends State<MainDashboardView>
     );
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            'Reverted sale for ${record.title} (+${IndianNumberFormatter.formatInt(record.quantity)} stock).',
-          ),
-        ),
-      );
+    _showSnack(
+      'Reverted sale for ${record.title} (+${IndianNumberFormatter.formatInt(record.quantity)} stock).',
+    );
   }
 
   Future<void> _handleEditSalePrice(
@@ -675,15 +869,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
     );
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            'Updated bill price for ${record.title} to $nextLabel.',
-          ),
-        ),
-      );
+    _showSnack('Updated bill price for ${record.title} to $nextLabel.');
   }
 
   Future<void> _handleExportSalesPdf() async {
@@ -699,30 +885,34 @@ class _MainDashboardViewState extends State<MainDashboardView>
     );
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('Exported ${result.fileName}')));
+    _showSnack('Exported ${result.fileName}');
   }
 
   Future<T?> _pushRouteWhileCameraPaused<T>(WidgetBuilder builder) async {
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    _isRouteObscured = true;
     await _stopCameraSafely();
-    if (!mounted) return null;
+    if (!mounted) {
+      _isRouteObscured = false;
+      return null;
+    }
     try {
       return await Navigator.of(context)
           .push<T>(MaterialPageRoute<T>(builder: builder));
     } finally {
-      if (mounted &&
-          _currentPage == 0 &&
-          !widget.viewModel.isScannerPaused &&
-          !widget.viewModel.isSearchActive &&
-          _cameraError == null) {
-        _startCameraSafely();
+      _isRouteObscured = false;
+      if (mounted && _shouldCameraBeActiveNow()) {
+        _scheduleCameraSync(
+          delay: const Duration(milliseconds: 160),
+          forceRestart: true,
+        );
       }
     }
   }
 
   Future<void> _openAddBookForm({
     String? initialIsbn,
+    Book? initialBook,
     bool closeDrawer = false,
   }) async {
     if (closeDrawer) Navigator.of(context).pop();
@@ -732,11 +922,17 @@ class _MainDashboardViewState extends State<MainDashboardView>
 
     _logActivity(
       category: ActivityCategory.navigation,
-      action: 'Opened Add New Book form',
-      details: initialIsbn != null
+      action: initialBook != null
+          ? 'Opened Edit Book form'
+          : 'Opened Add New Book form',
+      details: initialBook != null
+          ? initialBook.title
+          : initialIsbn != null
           ? 'Prefilled ISBN $initialIsbn'
           : 'Dynamic catalog entry',
-      reason: 'User launched dynamic book creator',
+      reason: initialBook != null
+          ? 'Edit book details from Stock Inventory'
+          : 'User launched dynamic book creator',
     );
 
     final saved = await _pushRouteWhileCameraPaused<Book>(
@@ -745,6 +941,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
           bookRepository: bookRepo,
           categoryRepository: catRepo,
           activityLogRepository: widget.activityLogRepository,
+          initialBook: initialBook,
           initialIsbn: initialIsbn,
         ),
       ),
@@ -754,11 +951,11 @@ class _MainDashboardViewState extends State<MainDashboardView>
       await widget.viewModel.refreshAfterStockChange();
       await widget.stockViewModel.refreshAfterStockChange();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Added "${saved.title}" to catalog.')),
-        );
+      _showSnack(
+        initialBook != null
+            ? 'Updated "${saved.title}".'
+            : 'Added "${saved.title}" to catalog.',
+      );
     }
   }
 
@@ -807,14 +1004,12 @@ class _MainDashboardViewState extends State<MainDashboardView>
       reason: 'Manage dynamic book & investment categories',
     );
 
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => CategoryManagerView(
-          viewModel: CategoryManagerViewModel(
-            categoryRepository: catRepo,
-            bookRepository: bookRepo,
-            activityLogRepository: widget.activityLogRepository,
-          ),
+    await _pushRouteWhileCameraPaused<void>(
+      (_) => CategoryManagerView(
+        viewModel: CategoryManagerViewModel(
+          categoryRepository: catRepo,
+          bookRepository: bookRepo,
+          activityLogRepository: widget.activityLogRepository,
         ),
       ),
     );
@@ -837,13 +1032,11 @@ class _MainDashboardViewState extends State<MainDashboardView>
       reason: 'Inspect offline user activity history',
     );
 
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ActivityLogsView(
-          viewModel: ActivityLogsViewModel(
-            repository: repo,
-            exportService: widget.exportService,
-          ),
+    await _pushRouteWhileCameraPaused<void>(
+      (_) => ActivityLogsView(
+        viewModel: ActivityLogsViewModel(
+          repository: repo,
+          exportService: widget.exportService,
         ),
       ),
     );
@@ -871,11 +1064,27 @@ class _MainDashboardViewState extends State<MainDashboardView>
         details: '"$previousName" -> "$updatedName"',
         reason: 'User saved updated name in profile dialog',
       );
+      _showSnack('Staff name updated to "$updatedName".');
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final isTabletViewport = MediaQuery.sizeOf(context).width >= 680;
+    if (_lastTabletLayout != null && _lastTabletLayout != isTabletViewport) {
+      _lastTabletLayout = isTabletViewport;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _shouldCameraBeActiveNow()) {
+          _scheduleCameraSync(
+            delay: const Duration(milliseconds: 120),
+            forceRestart: true,
+          );
+        }
+      });
+    } else {
+      _lastTabletLayout = isTabletViewport;
+    }
+
     return ListenableBuilder(
       listenable: Listenable.merge([
         widget.viewModel,
@@ -887,12 +1096,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
         final stockVm = widget.stockViewModel;
         final salesVm = widget.salesViewModel;
 
-        final isDashboardSearchActive =
-            _currentPage == 0 &&
-            (_isSearchFocused ||
-                _searchController.text.isNotEmpty ||
-                vm.lookupSource == BookLookupSource.manualSearch ||
-                vm.status != BookScannerStatus.idle);
+        final isDashboardSearchActive = _isDashboardSearchActive;
 
         return PopScope(
           canPop: !isDashboardSearchActive,
@@ -916,26 +1120,36 @@ class _MainDashboardViewState extends State<MainDashboardView>
                 child: PageView(
                   key: const Key('dashboard_page_view'),
                   controller: _pageController,
+                  physics: const NeverScrollableScrollPhysics(),
                   onPageChanged: _onPageChanged,
                   children: [
-                    _buildDashboardTab(context, vm),
-                    StockInventoryView(
-                      viewModel: stockVm,
-                      onOpenBookDetails: (book) =>
-                          _openBookDetails(book, source: 'Stock Inventory'),
-                      onToggleSelection: _toggleStockSelection,
-                      onAddBook:
-                          widget.bookRepository != null &&
-                              widget.categoryRepository != null
-                          ? () => _openAddBookForm()
-                          : null,
+                    _KeepAlivePage(child: _buildDashboardTab(context, vm)),
+                    _KeepAlivePage(
+                      child: StockInventoryView(
+                        viewModel: stockVm,
+                        onOpenBookDetails: (book) =>
+                            _openBookDetails(book, source: 'Stock Inventory'),
+                        onToggleSelection: _toggleStockSelection,
+                        onAddBook:
+                            widget.bookRepository != null &&
+                                widget.categoryRepository != null
+                            ? () => _openAddBookForm()
+                            : null,
+                        onEditBook:
+                            widget.bookRepository != null &&
+                                widget.categoryRepository != null
+                            ? (book) => _openAddBookForm(initialBook: book)
+                            : null,
+                      ),
                     ),
-                    TodaysSalesView(
-                      viewModel: salesVm,
-                      staffName: _activeUserName,
-                      onConfirmUndoSale: _handleConfirmUndoSale,
-                      onEditSalePrice: _handleEditSalePrice,
-                      onExportPdf: _handleExportSalesPdf,
+                    _KeepAlivePage(
+                      child: TodaysSalesView(
+                        viewModel: salesVm,
+                        staffName: _activeUserName,
+                        onConfirmUndoSale: _handleConfirmUndoSale,
+                        onEditSalePrice: _handleEditSalePrice,
+                        onExportPdf: _handleExportSalesPdf,
+                      ),
                     ),
                   ],
                 ),
@@ -1015,76 +1229,109 @@ class _MainDashboardViewState extends State<MainDashboardView>
 
     return Drawer(
       backgroundColor: AppTheme.surfaceWarm,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: const BoxDecoration(color: AppTheme.accentTeal),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const AppLogo(size: 52),
-                  const SizedBox(height: 14),
-                  Text(
-                    AppConstants.appName,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    AppConstants.appTagline,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: Colors.white.withValues(alpha: 0.8)),
-                  ),
-                  if (hasName) ...[
-                    const SizedBox(height: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            width: double.infinity,
+            decoration: const BoxDecoration(color: AppTheme.accentTeal),
+            child: SafeArea(
+              bottom: false,
+              left: true,
+              right: true,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Row(
                       children: [
+                        const AppLogo(size: 44),
+                        const SizedBox(width: 12),
                         Expanded(
-                          child: Text(
-                            'Staff: $_activeUserName',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.labelLarge
-                                ?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                AppConstants.appName,
+                                style: Theme.of(context).textTheme.titleLarge
+                                    ?.copyWith(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                              ),
+                              Text(
+                                AppConstants.appTagline,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.85,
+                                      ),
+                                    ),
+                              ),
+                            ],
                           ),
                         ),
-                        if (widget.userRepository != null)
-                          TextButton.icon(
-                            key: const Key('edit_name_trigger'),
-                            onPressed: () {
-                              Navigator.of(context).pop();
-                              _showEditNameDialog();
-                            },
-                            icon: const Icon(
-                              Icons.edit_outlined,
-                              size: 16,
-                              color: Colors.white,
-                            ),
-                            label: const Text(
-                              'Edit',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                          ),
                       ],
                     ),
+                    if (hasName) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Staff: $_activeUserName',
+                              maxLines: 2,
+                              softWrap: true,
+                              style: Theme.of(context).textTheme.labelLarge
+                                  ?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          if (widget.userRepository != null)
+                            TextButton.icon(
+                              key: const Key('edit_name_trigger'),
+                              onPressed: () {
+                                Navigator.of(context).pop();
+                                _showEditNameDialog();
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(48, 48),
+                              ),
+                              icon: const Icon(
+                                Icons.edit_outlined,
+                                size: 16,
+                                color: Colors.white,
+                              ),
+                              label: const Text(
+                                'Edit',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-            const SizedBox(height: 8),
-            Expanded(
+          ),
+          Expanded(
+            child: SafeArea(
+              top: false,
+              left: true,
+              right: true,
               child: ListView(
-                padding: EdgeInsets.zero,
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 children: [
                   ListTile(
+                    visualDensity: VisualDensity.compact,
                     leading: const Icon(Icons.dashboard_rounded),
                     title: const Text('Dashboard'),
                     selected: _currentPage == 0,
@@ -1095,6 +1342,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
                     },
                   ),
                   ListTile(
+                    visualDensity: VisualDensity.compact,
                     leading: const Icon(Icons.inventory_2_rounded),
                     title: const Text('Stock Inventory'),
                     selected: _currentPage == 1,
@@ -1104,122 +1352,87 @@ class _MainDashboardViewState extends State<MainDashboardView>
                       _switchTab(1);
                     },
                   ),
+                  const Divider(indent: 16, endIndent: 16, height: 14),
+                  const _DrawerSectionHeader(
+                    key: Key('drawer_reports_group'),
+                    icon: Icons.analytics_outlined,
+                    title: 'Reports & Audit',
+                  ),
+                  ListTile(
+                    key: const Key('drawer_sales_item'),
+                    visualDensity: VisualDensity.compact,
+                    contentPadding: const EdgeInsets.only(left: 24, right: 16),
+                    leading: const Icon(Icons.insights_rounded),
+                    title: const Text('Sales & Analytics'),
+                    selected: _currentPage == 2,
+                    selectedColor: AppTheme.accentTeal,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      _switchTab(2);
+                    },
+                  ),
+                  ListTile(
+                    key: const Key('drawer_activity_logs_item'),
+                    visualDensity: VisualDensity.compact,
+                    contentPadding: const EdgeInsets.only(left: 24, right: 16),
+                    leading: const Icon(Icons.history_rounded),
+                    title: const Text('Activity Logs'),
+                    subtitle: const Text('Offline action audit & exports'),
+                    onTap: _openActivityLogs,
+                  ),
                   if (widget.bookRepository != null &&
                       widget.categoryRepository != null) ...[
-                    const Divider(indent: 16, endIndent: 16),
-                    Theme(
-                      data: Theme.of(context)
-                          .copyWith(dividerColor: Colors.transparent),
-                      child: ExpansionTile(
-                        key: const Key('drawer_catalog_group'),
-                        initiallyExpanded: true,
-                        leading: const Icon(Icons.menu_book_rounded),
-                        iconColor: AppTheme.accentTeal,
-                        collapsedIconColor: AppTheme.inkSecondary,
-                        title: const Text(
-                          'Catalog & Categories',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: const Text('Dynamic books, pricing & types'),
-                        children: [
-                          ListTile(
-                            key: const Key('drawer_add_book_item'),
-                            contentPadding: const EdgeInsets.only(
-                              left: 32,
-                              right: 16,
-                            ),
-                            leading: const Icon(
-                              Icons.add_circle_outline_rounded,
-                              color: AppTheme.accentTeal,
-                            ),
-                            title: const Text('Add New Book'),
-                            subtitle: const Text(
-                              'Title, ISBN-10/13, floor & qty',
-                            ),
-                            onTap: () => _openAddBookForm(closeDrawer: true),
-                          ),
-                          ListTile(
-                            key: const Key('drawer_manage_books_item'),
-                            contentPadding: const EdgeInsets.only(
-                              left: 32,
-                              right: 16,
-                            ),
-                            leading: const Icon(Icons.library_books_outlined),
-                            title: const Text('Manage Books'),
-                            subtitle: const Text(
-                              'Edit, delete & inspect costs',
-                            ),
-                            onTap: _openManageCatalog,
-                          ),
-                          ListTile(
-                            key: const Key('drawer_manage_categories_item'),
-                            contentPadding: const EdgeInsets.only(
-                              left: 32,
-                              right: 16,
-                            ),
-                            leading: const Icon(Icons.category_outlined),
-                            title: const Text('Book Categories'),
-                            subtitle: const Text(
-                              'Custom investment & book types',
-                            ),
-                            onTap: _openManageCategories,
-                          ),
-                        ],
+                    const Divider(indent: 16, endIndent: 16, height: 14),
+                    const _DrawerSectionHeader(
+                      key: Key('drawer_catalog_group'),
+                      icon: Icons.menu_book_rounded,
+                      title: 'Catalog & Categories',
+                    ),
+                    ListTile(
+                      key: const Key('drawer_add_book_item'),
+                      visualDensity: VisualDensity.compact,
+                      contentPadding: const EdgeInsets.only(
+                        left: 24,
+                        right: 16,
                       ),
+                      leading: const Icon(
+                        Icons.add_circle_outline_rounded,
+                        color: AppTheme.accentTeal,
+                      ),
+                      title: const Text('Add New Book'),
+                      subtitle: const Text('Title, ISBN-10/13, floor & qty'),
+                      onTap: () => _openAddBookForm(closeDrawer: true),
+                    ),
+                    ListTile(
+                      key: const Key('drawer_manage_books_item'),
+                      visualDensity: VisualDensity.compact,
+                      contentPadding: const EdgeInsets.only(
+                        left: 24,
+                        right: 16,
+                      ),
+                      leading: const Icon(Icons.library_books_outlined),
+                      title: const Text('Manage Books'),
+                      subtitle: const Text('Edit, delete & inspect costs'),
+                      onTap: _openManageCatalog,
+                    ),
+                    ListTile(
+                      key: const Key('drawer_manage_categories_item'),
+                      visualDensity: VisualDensity.compact,
+                      contentPadding: const EdgeInsets.only(
+                        left: 24,
+                        right: 16,
+                      ),
+                      leading: const Icon(Icons.category_outlined),
+                      title: const Text('Book Categories'),
+                      subtitle: const Text('Custom investment & book types'),
+                      onTap: _openManageCategories,
                     ),
                   ],
-                  const Divider(indent: 16, endIndent: 16),
-                  Theme(
-                    data: Theme.of(context)
-                        .copyWith(dividerColor: Colors.transparent),
-                    child: ExpansionTile(
-                      key: const Key('drawer_reports_group'),
-                      initiallyExpanded: true,
-                      leading: const Icon(Icons.analytics_outlined),
-                      iconColor: AppTheme.accentTeal,
-                      collapsedIconColor: AppTheme.inkSecondary,
-                      title: const Text(
-                        'Reports & Audit',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: const Text('Sales analytics & offline logs'),
-                      children: [
-                        ListTile(
-                          key: const Key('drawer_sales_item'),
-                          contentPadding: const EdgeInsets.only(
-                            left: 32,
-                            right: 16,
-                          ),
-                          leading: const Icon(Icons.insights_rounded),
-                          title: const Text('Sales & Analytics'),
-                          selected: _currentPage == 2,
-                          selectedColor: AppTheme.accentTeal,
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            _switchTab(2);
-                          },
-                        ),
-                        ListTile(
-                          key: const Key('drawer_activity_logs_item'),
-                          contentPadding: const EdgeInsets.only(
-                            left: 32,
-                            right: 16,
-                          ),
-                          leading: const Icon(Icons.history_rounded),
-                          title: const Text('Activity Logs'),
-                          subtitle: const Text(
-                            'Offline action audit & exports',
-                          ),
-                          onTap: _openActivityLogs,
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1280,6 +1493,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
                       isTorchSupported: _isTorchSupported,
                       isScannerPaused: vm.isScannerPaused,
                       hasCameraError: _cameraError != null,
+                      highlightPulse: _scannerPulseActive,
                       onToggleTorch: _onToggleTorch,
                       onTogglePaused: _onToggleScannerPaused,
                       preview: _buildCameraPreview(vm),
@@ -1369,6 +1583,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
                     isTorchSupported: _isTorchSupported,
                     isScannerPaused: vm.isScannerPaused,
                     hasCameraError: _cameraError != null,
+                    highlightPulse: _scannerPulseActive,
                     onToggleTorch: _onToggleTorch,
                     onTogglePaused: _onToggleScannerPaused,
                     preview: _buildCameraPreview(vm),
@@ -1445,7 +1660,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
 
   Widget _buildResultLiveRegion(List<Book> books, BookScannerViewModel vm) {
     final summary = books.length == 1
-        ? '${books.first.title} by ${books.first.author}, Original MRP ${vm.formatOriginalMrpFor(books.first)}'
+        ? '${books.first.title} by ${books.first.author}, Original MRP ${vm.formatOriginalMrpFor(books.first)}, Current Discount ${vm.formatDiscountPercentFor(books.first)}, Discounted Price ${vm.formatDiscountedPriceFor(books.first)}'
         : '${books.length} matching books found';
 
     return SliverToBoxAdapter(
@@ -1490,6 +1705,11 @@ class _MainDashboardViewState extends State<MainDashboardView>
             title: book.title,
             author: book.author,
             originalMrp: vm.formatOriginalMrpFor(book),
+            discountPercent: vm.formatDiscountPercentFor(book),
+            discountedPrice: vm.formatDiscountedPriceFor(book),
+            hasDiscount:
+                (book.appliedDiscountPercent ?? 0) > 0 &&
+                book.discountedPrice != null,
             isInStock: book.isInStock,
             isSelected: vm.isBookSelected(book),
             onSelectionChanged: (_) => _toggleDashboardSelection(book),
@@ -1542,29 +1762,37 @@ class _MainDashboardViewState extends State<MainDashboardView>
       );
     }
 
-    return MobileScanner(
-      controller: _scannerController,
-      onDetect: (capture) {
-        for (final barcode in capture.barcodes) {
-          final rawValue = barcode.rawValue;
-          if (rawValue != null && rawValue.isNotEmpty) {
-            _handleBarcodeDetected(rawValue);
-            break;
-          }
-        }
-      },
-      errorBuilder: (context, error) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _cameraError != error) {
-            setState(() => _cameraError = error);
-          }
-        });
-        return _CameraErrorPanel(
-          error: error,
-          onOpenSettings: _openAppSettings,
-          onRetry: _retryCamera,
-        );
-      },
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        MobileScanner(
+          key: _scannerWidgetKey,
+          controller: _scannerController,
+          placeholderBuilder: (_) => const _CameraWarmupPlaceholder(),
+          onDetect: (capture) {
+            for (final barcode in capture.barcodes) {
+              final rawValue = barcode.rawValue;
+              if (rawValue != null && rawValue.isNotEmpty) {
+                _handleBarcodeDetected(rawValue);
+                break;
+              }
+            }
+          },
+          errorBuilder: (context, error) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _cameraError != error) {
+                setState(() => _cameraError = error);
+              }
+            });
+            return _CameraErrorPanel(
+              error: error,
+              onOpenSettings: _openAppSettings,
+              onRetry: _retryCamera,
+            );
+          },
+        ),
+        if (_isCameraResuming) const _CameraWarmupPlaceholder(),
+      ],
     );
   }
 
@@ -1585,6 +1813,10 @@ class _MainDashboardViewState extends State<MainDashboardView>
         : vm.hasInStockSelection;
 
     final todayCount = salesVm.todaysUnitsSold;
+    final isKeyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (isKeyboardVisible && !showSelectionActions) {
+      return const SizedBox.shrink();
+    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1603,66 +1835,162 @@ class _MainDashboardViewState extends State<MainDashboardView>
                   : vm.clearSelection,
             ),
           ),
-        Container(
-          color: AppTheme.cardWhite,
-          child: SafeArea(
-            top: false,
-            bottom: false,
-            child: NavigationBar(
-              key: const Key('dashboard_bottom_nav'),
-              selectedIndex: _currentPage,
-              onDestinationSelected: _switchTab,
-              backgroundColor: AppTheme.cardWhite,
-              indicatorColor: AppTheme.accentTeal.withValues(alpha: 0.14),
-              destinations: [
-                const NavigationDestination(
-                  icon: Icon(Icons.dashboard_outlined),
-                  selectedIcon: Icon(
-                    Icons.dashboard_rounded,
-                    color: AppTheme.accentTeal,
-                  ),
-                  label: 'Dashboard',
-                ),
-                const NavigationDestination(
-                  icon: Icon(Icons.inventory_2_outlined),
-                  selectedIcon: Icon(
-                    Icons.inventory_2_rounded,
-                    color: AppTheme.accentTeal,
-                  ),
-                  label: 'Stock',
-                ),
-                NavigationDestination(
-                  tooltip: todayCount > 0
-                      ? '${IndianNumberFormatter.formatInt(todayCount)} items sold today'
-                      : 'Sales & Analytics',
-                  icon: Badge(
-                    isLabelVisible: todayCount > 0,
-                    label: Semantics(
-                      label:
-                          '${IndianNumberFormatter.formatInt(todayCount)} items sold today',
-                      child: Text(IndianNumberFormatter.formatInt(todayCount)),
-                    ),
-                    child: const Icon(Icons.insights_outlined),
-                  ),
-                  selectedIcon: Badge(
-                    isLabelVisible: todayCount > 0,
-                    label: Semantics(
-                      label:
-                          '${IndianNumberFormatter.formatInt(todayCount)} items sold today',
-                      child: Text(IndianNumberFormatter.formatInt(todayCount)),
-                    ),
-                    child: const Icon(
-                      Icons.insights_rounded,
+        if (!isKeyboardVisible)
+          Container(
+            color: AppTheme.cardWhite,
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              child: NavigationBar(
+                key: const Key('dashboard_bottom_nav'),
+                selectedIndex: _currentPage,
+                onDestinationSelected: _switchTab,
+                backgroundColor: AppTheme.cardWhite,
+                indicatorColor: AppTheme.accentTeal.withValues(alpha: 0.14),
+                destinations: [
+                  const NavigationDestination(
+                    icon: Icon(Icons.dashboard_outlined),
+                    selectedIcon: Icon(
+                      Icons.dashboard_rounded,
                       color: AppTheme.accentTeal,
                     ),
+                    label: 'Dashboard',
                   ),
-                  label: 'Sales',
-                ),
-              ],
+                  const NavigationDestination(
+                    icon: Icon(Icons.inventory_2_outlined),
+                    selectedIcon: Icon(
+                      Icons.inventory_2_rounded,
+                      color: AppTheme.accentTeal,
+                    ),
+                    label: 'Stock',
+                  ),
+                  NavigationDestination(
+                    tooltip: todayCount > 0
+                        ? '${IndianNumberFormatter.formatInt(todayCount)} items sold today'
+                        : 'Sales & Analytics',
+                    icon: Badge(
+                      isLabelVisible: todayCount > 0,
+                      label: Semantics(
+                        label:
+                            '${IndianNumberFormatter.formatInt(todayCount)} items sold today',
+                        child: Text(
+                          IndianNumberFormatter.formatInt(todayCount),
+                        ),
+                      ),
+                      child: const Icon(Icons.insights_outlined),
+                    ),
+                    selectedIcon: Badge(
+                      isLabelVisible: todayCount > 0,
+                      label: Semantics(
+                        label:
+                            '${IndianNumberFormatter.formatInt(todayCount)} items sold today',
+                        child: Text(
+                          IndianNumberFormatter.formatInt(todayCount),
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.insights_rounded,
+                        color: AppTheme.accentTeal,
+                      ),
+                    ),
+                    label: 'Sales',
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
       ],
+    );
+  }
+}
+
+class _KeepAlivePage extends StatefulWidget {
+  const _KeepAlivePage({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<_KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+class _DrawerSectionHeader extends StatelessWidget {
+  const _DrawerSectionHeader({
+    super.key,
+    required this.icon,
+    required this.title,
+  });
+
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+        child: Row(
+          children: [
+            Icon(icon, size: 17, color: AppTheme.accentTeal),
+            const SizedBox(width: 8),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: AppTheme.accentTeal,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CameraWarmupPlaceholder extends StatelessWidget {
+  const _CameraWarmupPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      color: Color(0xFF141618),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
+              ),
+            ),
+            SizedBox(height: 10),
+            Text(
+              'Starting camera…',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1726,15 +2054,22 @@ class _LiveSearchBar extends StatelessWidget {
               ),
             ),
             if (showClear)
-              IconButton(
-                key: const Key('clear_search_button'),
-                onPressed: onClear,
-                tooltip: 'Clear search',
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: const Icon(
-                  Icons.close_rounded,
-                  size: 20,
-                  color: AppTheme.inkSecondary,
+              Semantics(
+                label: 'Clear search',
+                button: true,
+                child: IconButton(
+                  key: const Key('clear_search_button'),
+                  onPressed: onClear,
+                  tooltip: 'Clear search',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: AppTheme.inkSecondary,
+                  ),
                 ),
               ),
           ],
@@ -1998,6 +2333,7 @@ class _ScannerCard extends StatelessWidget {
     required this.isTorchSupported,
     required this.isScannerPaused,
     required this.hasCameraError,
+    this.highlightPulse = false,
     required this.onToggleTorch,
     required this.onTogglePaused,
     required this.preview,
@@ -2008,6 +2344,7 @@ class _ScannerCard extends StatelessWidget {
   final bool isTorchSupported;
   final bool isScannerPaused;
   final bool hasCameraError;
+  final bool highlightPulse;
   final VoidCallback onToggleTorch;
   final VoidCallback onTogglePaused;
   final Widget preview;
@@ -2021,47 +2358,50 @@ class _ScannerCard extends StatelessWidget {
         ? 'Flash unavailable on this camera'
         : (isTorchOn ? 'Turn off flash' : 'Turn on flash');
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
-      child: Container(
-        height: height,
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      height: height,
+      decoration: BoxDecoration(
         color: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            preview,
-            if (!isScannerPaused && !hasCameraError) const ScannerOverlay(),
-            if (!hasCameraError)
-              Positioned(
-                top: 8,
-                right: 8,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _OverlayCircleButton(
-                      key: const Key('scanner_pause_button'),
-                      icon: isScannerPaused
-                          ? Icons.play_arrow_rounded
-                          : Icons.pause_rounded,
-                      tooltip: isScannerPaused
-                          ? 'Resume camera'
-                          : 'Pause camera',
-                      onPressed: onTogglePaused,
-                    ),
-                    const SizedBox(width: 6),
-                    _OverlayCircleButton(
-                      key: const Key('torch_toggle_button'),
-                      icon: isTorchOn
-                          ? Icons.flash_on_rounded
-                          : Icons.flash_off_rounded,
-                      tooltip: torchTooltip,
-                      onPressed: torchEnabled ? onToggleTorch : null,
-                    ),
-                  ],
-                ),
+        borderRadius: BorderRadius.circular(24),
+        border: highlightPulse
+            ? Border.all(color: AppTheme.highlightAmber, width: 3)
+            : null,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          preview,
+          if (!isScannerPaused && !hasCameraError) const ScannerOverlay(),
+          if (!hasCameraError)
+            Positioned(
+              top: 8,
+              right: 8,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _OverlayCircleButton(
+                    key: const Key('scanner_pause_button'),
+                    icon: isScannerPaused
+                        ? Icons.play_arrow_rounded
+                        : Icons.pause_rounded,
+                    tooltip: isScannerPaused ? 'Resume camera' : 'Pause camera',
+                    onPressed: onTogglePaused,
+                  ),
+                  const SizedBox(width: 6),
+                  _OverlayCircleButton(
+                    key: const Key('torch_toggle_button'),
+                    icon: isTorchOn
+                        ? Icons.flash_on_rounded
+                        : Icons.flash_off_rounded,
+                    tooltip: torchTooltip,
+                    onPressed: torchEnabled ? onToggleTorch : null,
+                  ),
+                ],
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }

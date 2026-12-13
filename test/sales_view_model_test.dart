@@ -235,5 +235,32 @@ void main() {
       expect(freshVm.totalRevenue, 215.0);
       expect(freshVm.formattedTotalRevenue, '₹215');
     });
+
+    test('updateSalePrice on unverified-MRP bill sets isPriceEdited=true & hasManualPriceAdjustment (BUG-V3-001)', () async {
+      final unverifiedBook = (await bookRepository.searchBooks('Twisted Games'))
+          .first;
+      expect(unverifiedBook.originalMrp, isNull);
+      await salesViewModel.recordSalesForBooks([unverifiedBook]);
+
+      final recorded = salesViewModel.sales.first;
+      expect(recorded.effectiveUnitPrice, isNull);
+      expect(recorded.hasManualPriceAdjustment, isFalse);
+
+      final updated = await salesViewModel.updateSalePrice(recorded, 180);
+      expect(updated, isNotNull);
+      expect(updated!.effectiveUnitPrice, 180.0);
+      expect(updated.isPriceEdited, isTrue);
+      expect(updated.hasManualPriceAdjustment, isTrue);
+      expect(salesViewModel.totalRevenue, 180.0);
+
+      final freshVm = TodaysSalesViewModel(
+        salesRepository: salesRepository,
+        exportService: fakeExportService,
+      );
+      await freshVm.loadTodaysSales();
+      expect(freshVm.sales.first.isPriceEdited, isTrue);
+      expect(freshVm.sales.first.hasManualPriceAdjustment, isTrue);
+      expect(freshVm.totalRevenue, 180.0);
+    });
   });
 }

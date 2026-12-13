@@ -176,6 +176,7 @@ class ActivityLogsViewModel extends ChangeNotifier {
 
   List<ActivityLog> _allLogs = const [];
   ActivityLogFilter _filter = const ActivityLogFilter();
+  String _searchQuery = '';
   bool _isLoading = false;
   bool _isExporting = false;
   bool _isDeleting = false;
@@ -201,10 +202,25 @@ class ActivityLogsViewModel extends ChangeNotifier {
   /// Current active filter criteria.
   ActivityLogFilter get filter => _filter;
 
-  /// Logs filtered by active category, date range, and time window.
+  /// Current free-text search query inside logs.
+  String get searchQuery => _searchQuery;
+
+  /// Logs filtered by active category, date range, time window, and search text.
   List<ActivityLog> get visibleLogs {
-    if (!_filter.hasAnyFilter) return List.unmodifiable(_allLogs);
-    return _allLogs.where(_filter.matches).toList(growable: false);
+    final trimmedQuery = _searchQuery.trim().toLowerCase();
+    if (!_filter.hasAnyFilter && trimmedQuery.isEmpty) {
+      return List.unmodifiable(_allLogs);
+    }
+    return _allLogs
+        .where((log) {
+          if (!_filter.matches(log)) return false;
+          if (trimmedQuery.isEmpty) return true;
+          return log.action.toLowerCase().contains(trimmedQuery) ||
+              log.details.toLowerCase().contains(trimmedQuery) ||
+              log.reason.toLowerCase().contains(trimmedQuery) ||
+              categoryLabel(log.category).toLowerCase().contains(trimmedQuery);
+        })
+        .toList(growable: false);
   }
 
   /// Active category filter (`null` = all categories).
@@ -215,7 +231,8 @@ class ActivityLogsViewModel extends ChangeNotifier {
   TimeOfDay? get fromTime => _filter.fromTime;
   TimeOfDay? get toTime => _filter.toTime;
 
-  bool get hasActiveFilters => _filter.hasAnyFilter;
+  bool get hasActiveFilters =>
+      _filter.hasAnyFilter || _searchQuery.trim().isNotEmpty;
   bool get hasDateTimeFilters => _filter.hasDateTimeFilter;
 
   bool get isTodaySelected {
@@ -254,6 +271,13 @@ class ActivityLogsViewModel extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  /// Filters logs live by free-text [query] across action, details, reason, and category.
+  void setSearchQuery(String query) {
+    if (_searchQuery == query) return;
+    _searchQuery = query;
+    notifyListeners();
   }
 
   /// Sets the category filter (`null` shows all).
@@ -336,9 +360,10 @@ class ActivityLogsViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Clears all active date, time, and category filters.
+  /// Clears all active date, time, category, and search filters.
   void clearAllFilters() {
     _filter = const ActivityLogFilter();
+    _searchQuery = '';
     notifyListeners();
   }
 

@@ -1,20 +1,62 @@
 import 'package:flutter/material.dart';
 
+import '../../../../domain/models/book.dart';
 import '../../../core/app_theme.dart';
 import '../view_models/book_detail_view_model.dart';
 
 /// Full book details screen opened when tapping a book card.
-class BookDetailView extends StatelessWidget {
+class BookDetailView extends StatefulWidget {
   /// Creates a [BookDetailView] bound to [viewModel].
-  const BookDetailView({super.key, required this.viewModel});
+  const BookDetailView({
+    super.key,
+    required this.viewModel,
+    this.onMarkOneSold,
+  });
 
   final BookDetailViewModel viewModel;
+  final Future<Book?> Function(Book book)? onMarkOneSold;
+
+  @override
+  State<BookDetailView> createState() => _BookDetailViewState();
+}
+
+class _BookDetailViewState extends State<BookDetailView> {
+  bool _isSelling = false;
+
+  Future<void> _handleMarkSold() async {
+    final callback = widget.onMarkOneSold;
+    if (callback == null || _isSelling || !widget.viewModel.canQuickSell) {
+      return;
+    }
+    setState(() => _isSelling = true);
+    try {
+      final updated = await callback(widget.viewModel.book);
+      if (!mounted) return;
+      if (updated != null) {
+        widget.viewModel.updateBook(updated);
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 4),
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                'Marked 1 copy of "${updated.title}" sold (${updated.availableQuantity} left).',
+              ),
+            ),
+          );
+      }
+    } finally {
+      if (mounted) setState(() => _isSelling = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: viewModel,
+      listenable: widget.viewModel,
       builder: (context, _) {
+        final viewModel = widget.viewModel;
         final textTheme = Theme.of(context).textTheme;
 
         return Scaffold(
@@ -30,6 +72,46 @@ class BookDetailView extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _HeaderCard(viewModel: viewModel),
+                      if (widget.onMarkOneSold != null) ...[
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          key: const Key('book_detail_mark_sold_button'),
+                          onPressed: viewModel.canQuickSell && !_isSelling
+                              ? _handleMarkSold
+                              : null,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.accentTeal,
+                            foregroundColor: Colors.white,
+                            disabledBackgroundColor: Colors.grey.shade300,
+                            disabledForegroundColor: Colors.grey.shade700,
+                            minimumSize: const Size(double.infinity, 50),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: _isSelling
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.point_of_sale_rounded,
+                                  size: 20,
+                                ),
+                          label: Text(
+                            viewModel.canQuickSell
+                                ? 'Mark 1 Sold (${viewModel.quickSellPriceLabel})'
+                                : !viewModel.isInStock
+                                ? 'Out of Stock — Cannot Sell'
+                                : 'Blocked Below Min Floor',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       _SectionCard(
                         title: 'Pricing & Discounts',

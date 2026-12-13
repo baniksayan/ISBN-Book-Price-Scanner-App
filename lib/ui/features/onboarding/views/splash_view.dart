@@ -83,7 +83,14 @@ class _SplashViewState extends State<SplashView>
     final textTheme = Theme.of(context).textTheme;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+        systemNavigationBarColor: Color(0xFF0E2933),
+        systemNavigationBarDividerColor: Color(0xFF0E2933),
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
       child: Scaffold(
         backgroundColor: const Color(0xFF0E2933),
         body: StoreOnboardingBackdrop(
@@ -107,31 +114,8 @@ class _SplashViewState extends State<SplashView>
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white.withValues(alpha: 0.08),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.16),
-                                    width: 1.5,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.24,
-                                      ),
-                                      blurRadius: 28,
-                                      offset: const Offset(0, 12),
-                                    ),
-                                  ],
-                                ),
-                                child: const AppLogo(
-                                  size: 108,
-                                  showShadow: false,
-                                ),
-                              ),
-                              const SizedBox(height: 26),
+                              const AppLogo(size: 112, showShadow: false),
+                              const SizedBox(height: 24),
                               Semantics(
                                 header: true,
                                 child: Text(

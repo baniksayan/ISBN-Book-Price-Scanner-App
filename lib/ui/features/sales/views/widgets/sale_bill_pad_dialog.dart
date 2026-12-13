@@ -189,6 +189,36 @@ class SaleBillPadDialog extends StatelessWidget {
                               ),
                             ),
                           ],
+                          if (activeRecord.hasManualPriceAdjustment) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.accentTeal.withValues(
+                                      alpha: 0.1,
+                                    ),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    activeRecord.effectiveUnitPrice == 0
+                                        ? 'Complimentary • Edited Price'
+                                        : 'Edited Price',
+                                    style: textTheme.labelSmall?.copyWith(
+                                      color: AppTheme.accentTeal,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 14),
                           const Divider(height: 1),
                           const SizedBox(height: 12),
@@ -255,7 +285,8 @@ class SaleBillPadDialog extends StatelessWidget {
                               ),
                             ],
                           ),
-                          if (activeRecord.hasManualPriceAdjustment) ...[
+                          if (activeRecord.hasManualPriceAdjustment &&
+                              effectiveUnit != null) ...[
                             const SizedBox(height: 10),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -269,7 +300,9 @@ class SaleBillPadDialog extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Text(
-                                'Custom bill price updated from ${viewModel.formatCurrencyAmount(activeRecord.catalogSellingPrice!, symbol: activeRecord.currencySymbol)} to ${viewModel.formatCurrencyAmount(effectiveUnit!, symbol: activeRecord.currencySymbol)}.',
+                                activeRecord.catalogSellingPrice != null
+                                    ? 'Custom bill price updated from ${viewModel.formatCurrencyAmount(activeRecord.catalogSellingPrice!, symbol: activeRecord.currencySymbol)} to ${viewModel.formatCurrencyAmount(effectiveUnit, symbol: activeRecord.currencySymbol)}.'
+                                    : 'Edited bill price set to ${viewModel.formatCurrencyAmount(effectiveUnit, symbol: activeRecord.currencySymbol)}.',
                                 style: textTheme.labelSmall?.copyWith(
                                   color: AppTheme.accentTeal,
                                   fontWeight: FontWeight.w700,

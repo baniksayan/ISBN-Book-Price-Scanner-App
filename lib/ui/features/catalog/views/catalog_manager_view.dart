@@ -139,13 +139,17 @@ class _CatalogManagerViewState extends State<CatalogManagerView> {
                                     'Search title, author, ISBN, or category',
                                 prefixIcon: const Icon(Icons.search_rounded),
                                 suffixIcon: _searchController.text.isNotEmpty
-                                    ? IconButton(
-                                        tooltip: 'Clear search',
-                                        onPressed: () {
-                                          _searchController.clear();
-                                          vm.setSearchQuery('');
-                                        },
-                                        icon: const Icon(Icons.close_rounded),
+                                    ? Semantics(
+                                        label: 'Clear search',
+                                        button: true,
+                                        child: IconButton(
+                                          tooltip: 'Clear search',
+                                          onPressed: () {
+                                            _searchController.clear();
+                                            vm.setSearchQuery('');
+                                          },
+                                          icon: const Icon(Icons.close_rounded),
+                                        ),
                                       )
                                     : null,
                                 border: OutlineInputBorder(
@@ -260,7 +264,14 @@ class _CatalogSummaryBanner extends StatelessWidget {
           ),
           Expanded(
             child: _StatColumn(
-              label: 'Total Cost',
+              label: 'Unsold Cost',
+              value: viewModel.formattedUnsoldStockCost,
+              textTheme: textTheme,
+            ),
+          ),
+          Expanded(
+            child: _StatColumn(
+              label: 'Total Invested',
               value: viewModel.formattedTotalInvestment,
               textTheme: textTheme,
             ),

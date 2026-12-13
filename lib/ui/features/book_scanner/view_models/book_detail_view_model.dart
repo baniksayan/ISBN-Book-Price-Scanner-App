@@ -9,10 +9,16 @@ class BookDetailViewModel extends ChangeNotifier {
   /// Creates a [BookDetailViewModel] for [_book].
   BookDetailViewModel({required this._book});
 
-  final Book _book;
+  Book _book;
 
   /// Underlying domain model.
   Book get book => _book;
+
+  /// Updates the displayed book after a quick-sell or restock mutation.
+  void updateBook(Book updated) {
+    _book = updated;
+    notifyListeners();
+  }
 
   String get title => _book.title;
   String get author => _book.author;
@@ -89,6 +95,16 @@ class BookDetailViewModel extends ChangeNotifier {
   bool get isInStock => _book.isInStock;
   bool get hasDiscountedPrice => _book.discountedPrice != null;
   bool get isBlockedBelowMinPrice => _book.isBlockedBelowMinPrice;
+  bool get canQuickSell => _book.isInStock && !_book.isBlockedBelowMinPrice;
+
+  String get quickSellPriceLabel {
+    final effective = _book.effectiveSellingPrice;
+    if (effective == null) return originalMrpLabel;
+    return BookScannerViewModel.formatPrice(
+      effective,
+      currencySymbol: _book.currencySymbol,
+    );
+  }
 
   String get stockStatusLabel => _book.isInStock ? 'In Stock' : 'Out of Stock';
 

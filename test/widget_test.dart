@@ -474,6 +474,28 @@ void main() {
         findsOneWidget,
       );
 
+      // Bottom Search Dock filters logs live and Filter toggle hides/shows date strip
+      await tester.enterText(
+        find.byKey(const Key('activity_logs_search_input')),
+        'Excel',
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('EXCEL'), findsWidgets);
+      await tester.tap(
+        find.byKey(const Key('activity_logs_clear_search_button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('activity_logs_filter_toggle_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('logs_filter_today_chip')), findsNothing);
+      await tester.tap(
+        find.byKey(const Key('activity_logs_filter_toggle_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('logs_filter_today_chip')), findsOneWidget);
+
       // Delete confirmation popup ("Are you sure...") & audit logging of deletion
       await tester.tap(find.byKey(const Key('logs_filter_today_chip')));
       await tester.pumpAndSettle();
@@ -843,6 +865,363 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('sales_wave_chart')));
       await tester.pumpAndSettle();
+      await expectAccessibilityGuidelines(tester);
+    },
+  );
+
+  testWidgets(
+    'Senior Audit V3 regressions: quick sell in details, ₹0/below-floor gates, unverified Edited Price, Nav physics, keyboard nav hide, & 2.0x TimeOfDay chart',
+    (WidgetTester tester) async {
+      final deps = createDependencies();
+      final userRepo = UserRepository(
+        preferencesService: InMemoryUserPreferencesService(
+          initialUserName: 'Ananya Sharma',
+        ),
+      );
+      final now = DateTime.now();
+      await deps.salesService.saveSalesForDate(now, [
+        SaleRecord(
+          id: 'unv_1',
+          catalogKey: '9781786330895',
+          isbn: '9781786330895',
+          title: 'Ikigai',
+          author: 'Hector Garcia',
+          unitMrp: null,
+          unitSellingPrice: null,
+          quantity: 1,
+          soldAt: DateTime(now.year, now.month, now.day, 14),
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MainDashboardView(
+            viewModel: deps.scannerVm,
+            stockViewModel: deps.stockVm,
+            salesViewModel: deps.salesVm,
+            bookRepository: deps.bookRepo,
+            categoryRepository: deps.categoryRepo,
+            activityLogRepository: deps.logRepo,
+            exportService: deps.exportService,
+            userName: 'Ananya Sharma',
+            userRepository: userRepo,
+            cameraPreviewBuilder: (context, onDetected) =>
+                const SizedBox.expand(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. PageView disables horizontal swipe so chart scrubbing works cleanly (BUG-V3-004)
+      final pageView = tester.widget<PageView>(
+        find.byKey(const Key('dashboard_page_view')),
+      );
+      expect(pageView.physics, isA<NeverScrollableScrollPhysics>());
+
+      // 2. Drawer header shows full staff name & Activity Logs is immediately visible without ExpansionTile (BUG-V3-009, BUG-V3-017)
+      await tester.tap(find.byKey(const Key('drawer_menu_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Staff: Ananya Sharma'), findsOneWidget);
+      expect(
+        find.byKey(const Key('drawer_activity_logs_item')),
+        findsOneWidget,
+      );
+      await expectAccessibilityGuidelines(tester);
+      Navigator.of(
+        tester.element(find.byKey(const Key('drawer_activity_logs_item'))),
+      ).pop();
+      await tester.pumpAndSettle();
+
+      // 3. Keyboard open hides bottom NavigationBar (BUG-V3-019)
+      expect(find.byKey(const Key('dashboard_bottom_nav')), findsOneWidget);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(411, 891),
+            viewInsets: EdgeInsets.only(bottom: 280),
+          ),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: MainDashboardView(
+              viewModel: deps.scannerVm,
+              stockViewModel: deps.stockVm,
+              salesViewModel: deps.salesVm,
+              bookRepository: deps.bookRepo,
+              categoryRepository: deps.categoryRepo,
+              activityLogRepository: deps.logRepo,
+              exportService: deps.exportService,
+              userName: 'Ananya Sharma',
+              userRepository: userRepo,
+              cameraPreviewBuilder: (context, onDetected) =>
+                  const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('dashboard_bottom_nav')), findsNothing);
+
+      // Restore normal insets & test Quick Sell inside BookDetailView (Section 4.1)
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MainDashboardView(
+            viewModel: deps.scannerVm,
+            stockViewModel: deps.stockVm,
+            salesViewModel: deps.salesVm,
+            bookRepository: deps.bookRepo,
+            categoryRepository: deps.categoryRepo,
+            activityLogRepository: deps.logRepo,
+            exportService: deps.exportService,
+            userName: 'Ananya Sharma',
+            userRepository: userRepo,
+            cameraPreviewBuilder: (context, onDetected) =>
+                const SizedBox.expand(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('dashboard_search_input')),
+        '9780349434339',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('quick_book_card')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('book_detail_mark_sold_button')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('book_detail_mark_sold_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Out of Stock — Cannot Sell'), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Clear search & switch to Sales tab -> verify unverified bill Edit Price + ₹0 block (BUG-V3-001) & 2.0x TimeOfDay chart (BUG-V3-008)
+      await tester.tap(find.byKey(const Key('clear_search_button')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('dashboard_bottom_nav')),
+          matching: find.text('Sales'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final salesScrollable = find.descendant(
+        of: find.byKey(const Key('todays_sales_list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('edit_sale_unv_1')),
+        -160,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('edit_sale_unv_1')));
+      await tester.pumpAndSettle();
+
+      // Blocking silent 0 without Complimentary toggle ON
+      await tester.enterText(
+        find.byKey(const Key('edit_sale_price_input')),
+        '0',
+      );
+      await tester.tap(find.byKey(const Key('confirm_edit_sale_price_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('edit_sale_price_input')), findsOneWidget);
+      expect(find.textContaining('Complimentary'), findsWidgets);
+
+      // Edit unverified bill to ₹160 -> Edited Price pill appears cleanly
+      await tester.enterText(
+        find.byKey(const Key('edit_sale_price_input')),
+        '160',
+      );
+      await tester.tap(find.byKey(const Key('confirm_edit_sale_price_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Edited Price'), findsOneWidget);
+      expect(find.textContaining('1 copy'), findsWidgets);
+
+      // 2.0x scaling on Sales Analytics TimeOfDay chart & insights passes a11y without crush
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(411, 891),
+            textScaler: TextScaler.linear(2.0),
+          ),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: MainDashboardView(
+              viewModel: deps.scannerVm,
+              stockViewModel: deps.stockVm,
+              salesViewModel: deps.salesVm,
+              bookRepository: deps.bookRepo,
+              categoryRepository: deps.categoryRepo,
+              activityLogRepository: deps.logRepo,
+              exportService: deps.exportService,
+              userName: 'Ananya Sharma',
+              userRepository: userRepo,
+              cameraPreviewBuilder: (context, onDetected) =>
+                  const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('dashboard_bottom_nav')),
+          matching: find.text('Sales'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scaledSalesScroll = find.descendant(
+        of: find.byKey(const Key('todays_sales_list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Customer Purchase Times'),
+        220,
+        scrollable: scaledSalesScroll,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Customer Purchase Times'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
+    },
+  );
+
+  testWidgets(
+    'QuickBookCard displays Title, Author, Checkbox, Original MRP, Current Discount %, and Discounted Price across both Barcode Scan and Manual Search',
+    (WidgetTester tester) async {
+      final discountedRepo = BookRepository(
+        inventoryService: LocalBookInventoryService(
+          seedBooks: [
+            ...bookCatalogSeed.where((b) => b.isbn != '9780143461159'),
+          ],
+        ),
+      );
+      await discountedRepo.saveBook(
+        const Book(
+          isbn: '9780143461159',
+          title: 'The Housemaid (No. 1)',
+          author: 'Freida McFadden',
+          initialQuantity: 3,
+          availableQuantity: 3,
+          originalMrp: 500,
+          discountedPrice: 375,
+        ),
+      );
+      final categoryRepo = CategoryRepository(
+        categoryService: InMemoryCategoryService(),
+      );
+      final salesRepo = SalesRepository(
+        salesService: InMemorySalesService(),
+        bookRepository: discountedRepo,
+      );
+      final scannerVm = BookScannerViewModel(bookRepository: discountedRepo);
+      final stockVm = StockInventoryViewModel(
+        bookRepository: discountedRepo,
+        categoryRepository: categoryRepo,
+      );
+      final salesVm = TodaysSalesViewModel(
+        salesRepository: salesRepo,
+        exportService: FakeExportService(),
+      );
+
+      void Function(String)? detectBarcode;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MainDashboardView(
+            viewModel: scannerVm,
+            stockViewModel: stockVm,
+            salesViewModel: salesVm,
+            bookRepository: discountedRepo,
+            categoryRepository: categoryRepo,
+            cameraPreviewBuilder: (context, onDetected) {
+              detectBarcode = onDetected;
+              return const SizedBox.expand();
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Verify Barcode Scanner path displays all required pricing & metadata fields
+      detectBarcode!('9780143461159');
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('quick_book_card')), findsOneWidget);
+      expect(
+        find.byKey(const Key('book_checkbox_9780143461159')),
+        findsOneWidget,
+      );
+      expect(find.text('The Housemaid (No. 1)'), findsOneWidget);
+      expect(find.text('Freida McFadden'), findsOneWidget);
+      expect(find.text('Original MRP'), findsOneWidget);
+      expect(find.text('₹500'), findsOneWidget);
+      expect(find.text('Current Discount'), findsOneWidget);
+      expect(find.text('25% off'), findsOneWidget);
+      expect(find.text('Discounted Price'), findsOneWidget);
+      expect(find.text('₹375'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
+
+      // Dismiss scanned card
+      await tester.tap(find.byKey(const Key('dismiss_quick_card_button')));
+      await tester.pumpAndSettle();
+
+      // 2. Verify Manual Search path displays identical pricing & card layout
+      await tester.enterText(
+        find.byKey(const Key('dashboard_search_input')),
+        '9780143461159',
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('quick_book_card')), findsOneWidget);
+      expect(
+        find.byKey(const Key('book_checkbox_9780143461159')),
+        findsOneWidget,
+      );
+      expect(find.text('The Housemaid (No. 1)'), findsOneWidget);
+      expect(find.text('Freida McFadden'), findsOneWidget);
+      expect(find.text('Original MRP'), findsOneWidget);
+      expect(find.text('₹500'), findsOneWidget);
+      expect(find.text('Current Discount'), findsOneWidget);
+      expect(find.text('25% off'), findsOneWidget);
+      expect(find.text('Discounted Price'), findsOneWidget);
+      expect(find.text('₹375'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
+
+      // 3. Verify 2.0x text scaling passes cleanly without overflow or a11y failures
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(411, 891),
+            textScaler: TextScaler.linear(2.0),
+          ),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: MainDashboardView(
+              viewModel: scannerVm,
+              stockViewModel: stockVm,
+              salesViewModel: salesVm,
+              bookRepository: discountedRepo,
+              categoryRepository: categoryRepo,
+              cameraPreviewBuilder: (context, onDetected) =>
+                  const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('25% off'), findsOneWidget);
+      expect(find.text('₹375'), findsOneWidget);
       await expectAccessibilityGuidelines(tester);
     },
   );

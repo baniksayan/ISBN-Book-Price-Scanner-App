@@ -22,11 +22,13 @@ class _EditSalePriceDialogState extends State<EditSalePriceDialog> {
 
   late final TextEditingController _controller;
   String? _error;
+  bool _allowComplimentary = false;
 
   @override
   void initState() {
     super.initState();
     final initial = widget.record.effectiveUnitPrice;
+    _allowComplimentary = initial == 0;
     _controller = TextEditingController(
       text: initial == null ? '' : _formatEditableNumber(initial),
     );
@@ -51,15 +53,66 @@ class _EditSalePriceDialogState extends State<EditSalePriceDialog> {
     return double.tryParse(raw);
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final parsed = _parsedPrice;
     if (parsed == null || parsed.isNaN || parsed.isInfinite || parsed < 0) {
       setState(() {
-        _error = 'Enter a valid non-negative selling price.';
+        _error = 'Enter a valid selling price.';
       });
       return;
     }
-    Navigator.of(context).pop<double>(parsed);
+    if (parsed == 0 && !_allowComplimentary) {
+      setState(() {
+        _error =
+            'Price must be greater than ${widget.record.currencySymbol}0 unless Complimentary is enabled.';
+      });
+      return;
+    }
+
+    final minFloor = widget.record.unitMinSellingPrice;
+    final requiresFloorConfirm =
+        !_allowComplimentary &&
+        minFloor != null &&
+        minFloor > 0 &&
+        parsed < minFloor;
+    if (requiresFloorConfirm) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          key: const Key('below_floor_confirm_dialog'),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Text(
+            'Below Minimum Floor?',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+          content: Text(
+            'Entered price (${IndianNumberFormatter.formatCurrency(parsed, symbol: widget.record.currencySymbol)}) is below the minimum selling floor (${IndianNumberFormatter.formatCurrency(minFloor, symbol: widget.record.currencySymbol)}). Confirm override for this customer bill?',
+          ),
+          actions: [
+            TextButton(
+              key: const Key('cancel_below_floor_button'),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('confirm_below_floor_button'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.dangerRed,
+              ),
+              child: const Text('Confirm Override'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    if (mounted) {
+      Navigator.of(context).pop<double>(parsed);
+    }
   }
 
   @override
@@ -122,25 +175,6 @@ class _EditSalePriceDialogState extends State<EditSalePriceDialog> {
           elevation: 12,
           child: Stack(
             children: [
-              Positioned(
-                top: -48,
-                left: -48,
-                child: IgnorePointer(
-                  child: Container(
-                    width: 220,
-                    height: 180,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          const Color(0xFFD5F1F2).withValues(alpha: 0.8),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
               SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
                 child: Column(
@@ -287,6 +321,38 @@ class _EditSalePriceDialogState extends State<EditSalePriceDialog> {
                         ],
                       ),
                     ],
+                    const SizedBox(height: 8),
+                    SwitchListTile.adaptive(
+                      key: const Key('complimentary_sale_toggle'),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      dense: true,
+                      value: _allowComplimentary,
+                      activeTrackColor: AppTheme.accentTeal,
+                      onChanged: (value) {
+                        setState(() {
+                          _allowComplimentary = value;
+                          _error = null;
+                          if (value) {
+                            _controller.text = '0';
+                          } else if (_parsedPrice == 0) {
+                            _controller.clear();
+                          }
+                        });
+                      },
+                      title: Text(
+                        'Complimentary (${record.currencySymbol}0 bill)',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppTheme.inkPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Explicitly allow free giveaway / zero-rupee bill.',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: AppTheme.inkSecondary,
+                        ),
+                      ),
+                    ),
                     if (isBelowFloor) ...[
                       const SizedBox(height: 10),
                       Container(

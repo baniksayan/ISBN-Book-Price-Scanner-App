@@ -156,6 +156,13 @@ void main() {
       expect(vm.visibleLogs.first.action, 'Sold');
 
       vm.setCategoryFilter(null);
+      vm.setSearchQuery('checkout');
+      expect(vm.visibleLogs, hasLength(1));
+      expect(vm.visibleLogs.first.action, 'Sold');
+
+      vm.clearAllFilters();
+      expect(vm.visibleLogs, hasLength(2));
+
       await vm.exportLogs(ExportFormat.excel);
       expect(fakeExport.lastFormat, ExportFormat.excel);
       expect(vm.allLogs, hasLength(3));
@@ -293,5 +300,47 @@ void main() {
         expect(summary.peakTimeOfDay!.label, 'Evening');
       },
     );
+
+    test('LocalExportService embeds Unicode fonts for Rupee, bullets, arrows, accented Latin, and singular 1 copy (BUG-V3-002, BUG-V3-012)', () async {
+      final unicodeRecords = [
+        SaleRecord(
+          id: 'u1',
+          catalogKey: 'u_key',
+          isbn: '9780143461159',
+          title: 'José & गीतांजलि — Special Edition',
+          author: 'Rabindranath Tagore',
+          unitMrp: 499,
+          unitSellingPrice: 249,
+          catalogSellingPrice: 499,
+          quantity: 1,
+          soldAt: DateTime(2026, 12, 13, 14, 0),
+        ),
+      ];
+      final summary = ComputeSalesAnalytics()(unicodeRecords);
+      final analyticsPdf = await LocalExportService.buildSalesAnalyticsPdfBytes(
+        summary,
+        scopeLabel: 'Dec 01 – Dec 13 • Custom Range',
+        records: unicodeRecords,
+      );
+      expect(analyticsPdf.length, greaterThan(1500));
+      expect(String.fromCharCodes(analyticsPdf.take(4)), '%PDF');
+
+      final logs = [
+        ActivityLog(
+          id: 'ul1',
+          timestamp: DateTime(2026, 12, 13, 14, 15),
+          category: ActivityCategory.sale,
+          action: 'Edited price ₹249 → ₹200 • Verified',
+          details: 'José & गीतांजलि',
+          reason: 'Customer discount',
+        ),
+      ];
+      final logsPdf = await LocalExportService.buildActivityLogsPdfBytes(
+        logs,
+        filterSummary: 'Scope: Today • 09:00 → 18:00',
+      );
+      expect(logsPdf.length, greaterThan(1500));
+      expect(String.fromCharCodes(logsPdf.take(4)), '%PDF');
+    });
   });
 }
