@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/book_repository.dart';
 import '../../../../domain/models/book.dart';
+import '../../../core/formatters/indian_number_formatter.dart';
 
 /// Represents the current lookup state on the main dashboard screen.
 enum BookScannerStatus { idle, loading, found, notFound, error }
@@ -10,7 +11,7 @@ enum BookScannerStatus { idle, loading, found, notFound, error }
 enum BookLookupSource { none, barcodeScan, manualSearch }
 
 /// ViewModel managing live ISBN scanning, live manual book search,
-/// stock list display, and multi-book selection.
+/// and dashboard scan/search result selection.
 class BookScannerViewModel extends ChangeNotifier {
   /// Creates a [BookScannerViewModel] using [bookRepository].
   BookScannerViewModel({required this._bookRepository});
@@ -39,12 +40,12 @@ class BookScannerViewModel extends ChangeNotifier {
   /// Immutable list of matched books from the latest scan or manual search.
   List<Book> get results => List.unmodifiable(_results);
 
-  /// Full catalog list shown on the dashboard stock list when idle.
+  /// Full catalog list kept synced for repository-backed refreshes.
   List<Book> get stockBooks => List.unmodifiable(_stockBooks);
 
-  /// Active book list currently displayed (search/scan results or full stock).
+  /// Active book list currently displayed (search/scan results).
   List<Book> get displayedBooks =>
-      _status == BookScannerStatus.found ? _results : _stockBooks;
+      _status == BookScannerStatus.found ? _results : const [];
 
   /// Primary matched [Book] when at least one match is found.
   Book? get scannedBook => _results.isNotEmpty ? _results.first : null;
@@ -89,13 +90,12 @@ class BookScannerViewModel extends ChangeNotifier {
         .toList(growable: false);
   }
 
-  /// Formats a numeric price using [currencySymbol], omitting `.00` for whole numbers.
+  /// Whether at least one selected book is currently in stock.
+  bool get hasInStockSelection => selectedBooks.any((b) => b.isInStock);
+
+  /// Formats a numeric price using Indian grouping (`₹1,23,456`).
   static String formatPrice(double amount, {String currencySymbol = '₹'}) {
-    final isWhole = amount == amount.roundToDouble();
-    final formatted = isWhole
-        ? amount.toStringAsFixed(0)
-        : amount.toStringAsFixed(2);
-    return '$currencySymbol$formatted';
+    return IndianNumberFormatter.formatCurrency(amount, symbol: currencySymbol);
   }
 
   /// Formats the Original MRP label for any [book] using shared display rules.
@@ -174,35 +174,35 @@ class BookScannerViewModel extends ChangeNotifier {
   ///
   /// Ignores detections while paused, while manual search is active, or when
   /// the detected code is not a valid book ISBN (e.g. 12-digit UPC-A).
-  Future<void> onBarcodeDetected(String rawCode) async {
+  Future<Book?> onBarcodeDetected(String rawCode) async {
     if (_isScannerPaused ||
         _isSearchActive ||
         _status == BookScannerStatus.loading) {
-      return;
+      return null;
     }
     final normalized = BookRepository.normalizeIsbn(rawCode);
     if (!BookRepository.isBookBarcode(normalized)) {
-      return;
+      return null;
     }
 
     if (normalized == _lastScannedIsbn &&
         (_status == BookScannerStatus.found ||
             _status == BookScannerStatus.notFound)) {
-      return;
+      return null;
     }
 
-    await lookupIsbn(normalized);
+    return lookupIsbn(normalized);
   }
 
   /// Looks up a single book by ISBN barcode using [BookRepository.getBookByIsbn].
-  Future<void> lookupIsbn(String rawIsbn) async {
+  Future<Book?> lookupIsbn(String rawIsbn) async {
     final normalized = BookRepository.normalizeIsbn(rawIsbn);
     if (normalized.isEmpty) {
       _setError(
         source: BookLookupSource.barcodeScan,
         message: 'Please scan a valid ISBN barcode.',
       );
-      return;
+      return null;
     }
 
     _beginLoading(
@@ -218,19 +218,23 @@ class BookScannerViewModel extends ChangeNotifier {
           source: BookLookupSource.barcodeScan,
           message: 'No book found for ISBN $normalized.',
         );
+        return null;
       } else {
         _setResults([book], source: BookLookupSource.barcodeScan);
+        return book;
       }
     } on FormatException {
       _setError(
         source: BookLookupSource.barcodeScan,
         message: 'Invalid ISBN format: $normalized',
       );
+      return null;
     } catch (_) {
       _setError(
         source: BookLookupSource.barcodeScan,
         message: 'Unable to look up book right now. Please try again.',
       );
+      return null;
     }
   }
 
@@ -311,12 +315,11 @@ class BookScannerViewModel extends ChangeNotifier {
 
   void _pruneHiddenSelections() {
     if (_selectedKeys.isEmpty) return;
-    if (_status == BookScannerStatus.notFound ||
-        _status == BookScannerStatus.error) {
+    if (_status != BookScannerStatus.found) {
       _selectedKeys.clear();
       return;
     }
-    final visibleKeys = displayedBooks.map((b) => b.catalogKey).toSet();
+    final visibleKeys = _results.map((b) => b.catalogKey).toSet();
     _selectedKeys.retainWhere(visibleKeys.contains);
   }
 

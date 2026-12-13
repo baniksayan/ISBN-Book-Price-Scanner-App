@@ -1,4 +1,4 @@
-import '../models/book_api_model.dart';
+import 'package:book_store/data/models/book_api_model.dart';
 
 /// Seed catalog imported from Old_Combine_Books_Updated_ISBN_MRP.numbers.
 const List<BookApiModel> bookCatalogSeed = [

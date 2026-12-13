@@ -6,6 +6,8 @@ import 'package:book_store/ui/features/book_scanner/view_models/book_detail_view
 import 'package:book_store/ui/features/book_scanner/view_models/book_scanner_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/test_book_fixtures.dart';
+
 class _CountingInventoryService implements BookInventoryService {
   _CountingInventoryService(this._delegate);
 
@@ -31,7 +33,9 @@ void main() {
     late BookScannerViewModel viewModel;
 
     setUp(() {
-      countingService = _CountingInventoryService(LocalBookInventoryService());
+      countingService = _CountingInventoryService(
+        LocalBookInventoryService(seedBooks: bookCatalogSeed),
+      );
       repository = BookRepository(inventoryService: countingService);
       viewModel = BookScannerViewModel(bookRepository: repository);
     });
@@ -187,7 +191,7 @@ void main() {
   group('BookDetailViewModel', () {
     test('exposes spreadsheet inventory and falls back cleanly for unset discounts', () async {
       final repo = BookRepository(
-        inventoryService: LocalBookInventoryService(),
+        inventoryService: LocalBookInventoryService(seedBooks: bookCatalogSeed),
       );
       final book = await repo.getBookByIsbn('9780143461159');
       final detailVm = BookDetailViewModel(book: book!);

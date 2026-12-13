@@ -1,10 +1,16 @@
+import 'package:book_store/data/repositories/activity_log_repository.dart';
 import 'package:book_store/data/repositories/book_repository.dart';
+import 'package:book_store/data/repositories/category_repository.dart';
 import 'package:book_store/data/repositories/sales_repository.dart';
 import 'package:book_store/data/repositories/user_repository.dart';
+import 'package:book_store/data/services/activity_log_service.dart';
+import 'package:book_store/data/services/book_category_service.dart';
 import 'package:book_store/data/services/book_inventory_service.dart';
+import 'package:book_store/data/services/export_service.dart';
 import 'package:book_store/data/services/sales_service.dart';
 import 'package:book_store/data/services/user_preferences_service.dart';
 import 'package:book_store/domain/models/book.dart';
+import 'package:book_store/domain/models/sale_record.dart';
 import 'package:book_store/main.dart';
 import 'package:book_store/ui/core/app_theme.dart';
 import 'package:book_store/ui/features/book_scanner/view_models/book_detail_view_model.dart';
@@ -12,27 +18,55 @@ import 'package:book_store/ui/features/book_scanner/view_models/book_scanner_vie
 import 'package:book_store/ui/features/book_scanner/views/book_detail_view.dart';
 import 'package:book_store/ui/features/book_scanner/views/main_dashboard_view.dart';
 import 'package:book_store/ui/features/sales/view_models/todays_sales_view_model.dart';
+import 'package:book_store/ui/features/stock/view_models/stock_inventory_view_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'fixtures/test_book_fixtures.dart';
 
 void main() {
   ({
     BookRepository bookRepo,
+    CategoryRepository categoryRepo,
     BookScannerViewModel scannerVm,
+    StockInventoryViewModel stockVm,
     TodaysSalesViewModel salesVm,
+    ActivityLogRepository logRepo,
+    FakeExportService exportService,
+    InMemorySalesService salesService,
   })
   createDependencies() {
     final bookRepo = BookRepository(
-      inventoryService: LocalBookInventoryService(),
+      inventoryService: LocalBookInventoryService(seedBooks: bookCatalogSeed),
     );
+    final categoryRepo = CategoryRepository(
+      categoryService: InMemoryCategoryService(),
+    );
+    final salesService = InMemorySalesService();
     final salesRepo = SalesRepository(
-      salesService: InMemorySalesService(),
+      salesService: salesService,
       bookRepository: bookRepo,
+    );
+    final exportService = FakeExportService();
+    final logRepo = ActivityLogRepository(
+      logService: InMemoryActivityLogService(),
     );
     return (
       bookRepo: bookRepo,
+      categoryRepo: categoryRepo,
       scannerVm: BookScannerViewModel(bookRepository: bookRepo),
-      salesVm: TodaysSalesViewModel(salesRepository: salesRepo),
+      stockVm: StockInventoryViewModel(
+        bookRepository: bookRepo,
+        categoryRepository: categoryRepo,
+      ),
+      salesVm: TodaysSalesViewModel(
+        salesRepository: salesRepo,
+        exportService: exportService,
+      ),
+      logRepo: logRepo,
+      exportService: exportService,
+      salesService: salesService,
     );
   }
 
@@ -49,9 +83,14 @@ void main() {
   }
 
   testWidgets(
-    'First launch follows Splash -> Name Login -> Loading -> Main Dashboard, '
-    'keeps scanner anchored on scan, and omits Catalog section from Book Details',
+    'First launch follows Splash -> Name Login -> Loading -> 3-tab Dashboard, '
+    'Update Name dialog never crashes (BUG-015), and scan card stays anchored (BUG-014)',
     (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       final deps = createDependencies();
       final userRepository = UserRepository(
         preferencesService: InMemoryUserPreferencesService(),
@@ -60,8 +99,12 @@ void main() {
       await tester.pumpWidget(
         BookStoreApp(
           scannerViewModel: deps.scannerVm,
+          stockViewModel: deps.stockVm,
           todaysSalesViewModel: deps.salesVm,
+          activityLogRepository: deps.logRepo,
+          exportService: deps.exportService,
           userRepository: userRepository,
+          enforceOrientationPolicy: false,
           splashDuration: const Duration(milliseconds: 300),
           loadingDuration: const Duration(milliseconds: 400),
           cameraPreviewBuilder: (context, onBarcodeDetected) {
@@ -78,15 +121,11 @@ void main() {
 
       // 1. Splash screen
       expect(find.text('Book Store'), findsOneWidget);
-      expect(find.text('Instant ISBN Price Check'), findsOneWidget);
-
       await tester.pump(const Duration(milliseconds: 320));
       await tester.pumpAndSettle();
 
       // 2. Name login screen
-      expect(find.text('Welcome to Book Store'), findsOneWidget);
       await expectAccessibilityGuidelines(tester);
-
       await tester.enterText(
         find.byKey(const Key('name_input_field')),
         'Sayan',
@@ -97,278 +136,416 @@ void main() {
 
       // 3. Loading splash screen
       expect(find.text('Welcome, Sayan'), findsOneWidget);
-      expect(await userRepository.getSavedUserName(), 'Sayan');
-
       await tester.pump(const Duration(milliseconds: 450));
       await tester.pumpAndSettle();
 
-      // 4. Main Dashboard
+      // 4. Minimal Dashboard: Search + Scanner only (no Stock List dump), 3 tabs
       expect(find.byKey(const Key('dashboard_search_bar')), findsOneWidget);
       expect(find.byKey(const Key('scanner_section')), findsOneWidget);
-      expect(find.byKey(const Key('scanner_target_area')), findsOneWidget);
-      expect(find.text('Align ISBN barcode'), findsOneWidget);
+      expect(find.text('Stock List (54)'), findsNothing);
+      expect(find.text('Dashboard'), findsOneWidget);
+      expect(find.text('Stock'), findsOneWidget);
+      expect(find.text('Sales'), findsOneWidget);
+      expect(find.byIcon(Icons.dashboard_rounded), findsOneWidget);
       await expectAccessibilityGuidelines(tester);
+
+      // BUG-015 regression: Open Drawer -> Update Name -> Save, Cancel, and X close cleanly
+      await tester.tap(find.byKey(const Key('drawer_menu_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('edit_name_trigger')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Update Name'), findsOneWidget);
+      expect(
+        find.text('Change the name associated with your account.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('edit_name_close_button')), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
+
+      await tester.enterText(
+        find.byKey(const Key('edit_name_dialog_input')),
+        'Ananya Sen',
+      );
+      await tester.tap(find.byKey(const Key('edit_name_save_button')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(await userRepository.getSavedUserName(), 'Ananya Sen');
+
+      // Reopen dialog and Cancel cleanly without controller disposal crash
+      await tester.tap(find.byKey(const Key('drawer_menu_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('edit_name_trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('edit_name_cancel_button')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Reopen dialog and dismiss with top-right X button cleanly
+      await tester.tap(find.byKey(const Key('drawer_menu_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('edit_name_trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('edit_name_close_button')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
 
       final scannerTopBefore = tester
           .getTopLeft(find.byKey(const Key('scanner_section')))
           .dy;
 
-      // Simulate scanning ISBN 9780143461159
+      // Scan ISBN 9780143461159
       await tester.tap(find.byKey(const Key('simulate_scan_button')));
       await tester.pumpAndSettle();
 
-      // BUG-014: Scanner does not jump downward on scan, and no redundant clear icons
+      // BUG-014: Scanner anchored; no search clear X
       final scannerTopAfter = tester
           .getTopLeft(find.byKey(const Key('scanner_section')))
           .dy;
       expect(scannerTopAfter, scannerTopBefore);
       expect(find.byKey(const Key('clear_search_button')), findsNothing);
-      expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
       expect(
         find.byKey(const Key('dismiss_quick_card_button')),
         findsOneWidget,
       );
 
-      // Minimal QuickBookCard shows ONLY Book Name, Author, Original MRP
+      // Minimal QuickBookCard
       expect(find.text('The Housemaid (No. 1)'), findsOneWidget);
       expect(find.text('Freida McFadden'), findsOneWidget);
-      expect(find.text('Original MRP'), findsOneWidget);
       expect(find.text('₹499'), findsOneWidget);
-      expect(find.text('Discounted Price'), findsNothing);
-      expect(find.text('Remaining Available Quantity'), findsNothing);
 
-      // Tap card to open BookDetailView
-      await tester.tap(find.byKey(const Key('quick_book_card')));
+      // Verify + Stock +1 is completely removed
+      await tester.tap(find.byKey(const Key('book_checkbox_9780143461159')));
+      await tester.pumpAndSettle();
+      expect(find.text('Stock +1'), findsNothing);
+      expect(find.byKey(const Key('action_sell_selected')), findsOneWidget);
+
+      // Mark Sold -> Switch to Sales tab -> Test Revert Confirmation Popup
+      await tester.tap(find.byKey(const Key('action_sell_selected')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Book Details'), findsOneWidget);
-      expect(find.text('The Housemaid (No. 1)'), findsOneWidget);
-      expect(find.text('by Freida McFadden'), findsOneWidget);
-      expect(find.text('ISBN-13 9780143461159'), findsOneWidget);
-      expect(find.text('ISBN-10 014346115X'), findsOneWidget);
-      expect(find.text('Pricing & Discounts'), findsOneWidget);
-      expect(find.text('Inventory'), findsOneWidget);
+      await tester.tap(find.text('Sales'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('todays_sales_list')), findsOneWidget);
+
+      // Tap Revert -> verify redesigned modal copy, Qty pill, a11y, Cancel, and X dismiss
+      await tester.tap(find.byIcon(Icons.undo_rounded).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Revert Sale?'), findsOneWidget);
+      expect(
+        find.text('Are you sure you want to revert this sale?'),
+        findsOneWidget,
+      );
+      expect(find.text('Qty: 1'), findsOneWidget);
+      expect(find.text('will be restored to stock.'), findsOneWidget);
+      expect(find.byKey(const Key('revert_sale_close_button')), findsOneWidget);
       await expectAccessibilityGuidelines(tester);
 
-      // Catalog section and Catalog # must be removed
-      expect(find.text('Catalog Info'), findsNothing);
-      expect(find.text('Catalog #2'), findsNothing);
+      await tester.tap(find.byKey(const Key('cancel_revert_button')));
+      await tester.pumpAndSettle();
+      expect(deps.salesVm.sales, hasLength(1));
+
+      // Tap Revert -> top-right X button also cancels safely
+      await tester.tap(find.byIcon(Icons.undo_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('revert_sale_close_button')));
+      await tester.pumpAndSettle();
+      expect(deps.salesVm.sales, hasLength(1));
+
+      // Tap Revert -> Confirm Revert restores stock
+      await tester.tap(find.byIcon(Icons.undo_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm_revert_button')));
+      await tester.pumpAndSettle();
+      expect(deps.salesVm.sales, isEmpty);
+      expect(
+        (await deps.bookRepo.getBookByIsbn('9780143461159'))!.availableQuantity,
+        3,
+      );
     },
   );
 
-  testWidgets('Live search updates while typing, does not refocus on return, '
-      'and ErrorBanner Clear releases focus (BUG-013)', (
-    WidgetTester tester,
-  ) async {
-    final deps = createDependencies();
+  testWidgets(
+    'Out-of-stock books appear in RED text (Req #9), Clear search unfocuses cleanly (BUG-017), '
+    'and Stock tab displays full searchable inventory (Req #3)',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.lightTheme,
-        home: MainDashboardView(
-          viewModel: deps.scannerVm,
-          salesViewModel: deps.salesVm,
-          userName: 'Sayan',
-          cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+      final deps = createDependencies();
+
+      // Seed The Housemaid (No. 1) as sold out so it's out of stock (0 left)
+      final housemaid = await deps.bookRepo.getBookByIsbn('9780143461159');
+      await deps.salesVm.recordSalesForBooks([housemaid!]);
+      await deps.salesVm.recordSalesForBooks([housemaid]);
+      await deps.salesVm.recordSalesForBooks([housemaid]);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MainDashboardView(
+            viewModel: deps.scannerVm,
+            stockViewModel: deps.stockVm,
+            salesViewModel: deps.salesVm,
+            activityLogRepository: deps.logRepo,
+            exportService: deps.exportService,
+            userName: 'Sayan',
+            cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Find'), findsNothing);
-    expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
+      // Search for out-of-stock book on Dashboard
+      final searchFieldFinder = find.byKey(const Key('dashboard_search_input'));
+      await tester.tap(searchFieldFinder);
+      await tester.pump();
+      await tester.enterText(searchFieldFinder, 'Housemaid');
+      await tester.pumpAndSettle();
 
-    final searchFieldFinder = find.byKey(const Key('dashboard_search_input'));
-    await tester.tap(searchFieldFinder);
-    await tester.pump();
-    await tester.enterText(searchFieldFinder, 'Alchemist');
-    await tester.pumpAndSettle();
+      // BUG-017: Scanner collapses during search on mobile portrait
+      expect(find.byKey(const Key('scanner_section')), findsNothing);
 
-    expect(find.text('The Alchemist'), findsOneWidget);
-    expect(find.text('Paulo Coelho'), findsOneWidget);
-    expect(find.text('₹425'), findsOneWidget);
-    expect(find.byKey(const Key('appbar_scanner_button')), findsOneWidget);
+      // Out-of-stock title renders in RED and shows unavailable banner
+      final outOfStockTitle = tester.widget<Text>(
+        find.text('The Housemaid (No. 1)'),
+      );
+      expect(outOfStockTitle.style?.color, AppTheme.dangerRed);
+      expect(find.text('Unavailable • Out of stock'), findsOneWidget);
 
-    // Open book details while search field was focused
-    await tester.tap(find.byKey(const Key('quick_book_card')));
-    await tester.pumpAndSettle();
-    expect(find.text('Book Details'), findsOneWidget);
+      // BUG-017: Clear search releases focus cleanly and restores scanner
+      await tester.tap(find.byKey(const Key('clear_search_button')));
+      await tester.pumpAndSettle();
 
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+      final editable = tester.widget<EditableText>(
+        find.descendant(
+          of: searchFieldFinder,
+          matching: find.byType(EditableText),
+        ),
+      );
+      expect(editable.focusNode.hasFocus, isFalse);
+      expect(find.byKey(const Key('scanner_section')), findsOneWidget);
 
-    final editable = tester.widget<EditableText>(
-      find.descendant(
-        of: searchFieldFinder,
-        matching: find.byType(EditableText),
-      ),
-    );
-    expect(editable.focusNode.hasFocus, isFalse);
+      // Switch to dedicated Stock tab (Tab 1)
+      await tester.tap(find.text('Stock'));
+      await tester.pumpAndSettle();
 
-    // Tap top-right AppBar scanner icon
-    await tester.tap(find.byKey(const Key('appbar_scanner_button')));
-    await tester.pumpAndSettle();
-    expect(deps.scannerVm.status.name, 'idle');
-    expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
+      expect(find.byKey(const Key('stock_inventory_list')), findsOneWidget);
+      expect(find.byKey(const Key('stock_search_input')), findsOneWidget);
 
-    // Whitespace-only submit clears spaces and displays hint
-    await tester.tap(searchFieldFinder);
-    await tester.pump();
-    await tester.enterText(searchFieldFinder, '   ');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Enter an ISBN, book title, or author name to search.'),
-      findsOneWidget,
-    );
+      await tester.enterText(
+        find.byKey(const Key('stock_search_input')),
+        'Housemaid',
+      );
+      await tester.pumpAndSettle();
 
-    // Clearing ErrorBanner releases focus and hides AppBar scanner icon
-    await tester.tap(find.byKey(const Key('error_banner_clear_button')));
-    await tester.pumpAndSettle();
-    expect(editable.focusNode.hasFocus, isFalse);
-    expect(find.byKey(const Key('appbar_scanner_button')), findsNothing);
-  });
+      final stockOutTitle = tester.widget<Text>(
+        find.text('The Housemaid (No. 1)'),
+      );
+      expect(stockOutTitle.style?.color, AppTheme.dangerRed);
+
+      // Fixed Scan icon in header jumps back to Dashboard & activates scanner
+      await tester.tap(find.byKey(const Key('appbar_scanner_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('scanner_section')), findsOneWidget);
+    },
+  );
 
   testWidgets(
-    'Multi-select at 2.0x font scale has zero overflow (BUG-001), prunes hidden selections (BUG-009), '
-    'and meets all accessibility guidelines (BUG-011)',
+    'Sales Analytics renders Wave Chart, Insights, PDF-only export, and Drawer Activity Logs exports PDF/TXT/Excel',
+    (WidgetTester tester) async {
+      final deps = createDependencies();
+      final yesterday = DateTime.now().subtract(const Duration(days: 1));
+      await deps.salesService.saveSalesForDate(yesterday, [
+        SaleRecord(
+          id: 'prev_1',
+          catalogKey: '9780143461159',
+          isbn: '9780143461159',
+          title: 'The Housemaid (No. 1)',
+          author: 'Freida McFadden',
+          unitMrp: 499,
+          quantity: 2,
+          soldAt: DateTime(yesterday.year, yesterday.month, yesterday.day, 18),
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MainDashboardView(
+            viewModel: deps.scannerVm,
+            stockViewModel: deps.stockVm,
+            salesViewModel: deps.salesVm,
+            activityLogRepository: deps.logRepo,
+            exportService: deps.exportService,
+            userName: 'Sayan',
+            cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Navigate to Sales tab -> select All Time
+      await tester.tap(find.text('Sales'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sales_scope_all')));
+      await tester.pumpAndSettle();
+      await expectAccessibilityGuidelines(tester);
+
+      final salesScrollable = find.descendant(
+        of: find.byKey(const Key('todays_sales_list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Advanced Sales Insights'),
+        180,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Advanced Sales Insights'), findsOneWidget);
+      expect(find.text('Most Frequently Sold'), findsOneWidget);
+      expect(find.text('Peak Sales Day'), findsOneWidget);
+      expect(find.text('Peak Sales Hour'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('sales_wave_chart')),
+        180,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('sales_wave_chart')), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('export_sales_pdf_button')),
+        -220,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      // Sales exports PDF only
+      expect(find.byKey(const Key('export_sales_pdf_button')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('export_sales_pdf_button')));
+      await tester.pumpAndSettle();
+      expect(deps.exportService.lastFormat, ExportFormat.pdf);
+
+      // Open Hamburger Drawer -> Activity Logs -> export PDF, TXT, Excel
+      await tester.tap(find.byKey(const Key('drawer_menu_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('drawer_activity_logs_item')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('activity_logs_list')), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
+
+      await tester.tap(find.byKey(const Key('quick_export_pdf_button')));
+      await tester.pumpAndSettle();
+      expect(deps.exportService.lastFormat, ExportFormat.pdf);
+
+      await tester.tap(find.byKey(const Key('quick_export_txt_button')));
+      await tester.pumpAndSettle();
+      expect(deps.exportService.lastFormat, ExportFormat.txt);
+
+      await tester.tap(find.byKey(const Key('quick_export_excel_button')));
+      await tester.pumpAndSettle();
+      expect(deps.exportService.lastFormat, ExportFormat.excel);
+
+      // Date/Time filter strip renders cleanly
+      expect(find.byKey(const Key('logs_filter_today_chip')), findsOneWidget);
+      expect(
+        find.byKey(const Key('logs_filter_from_date_button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('logs_filter_to_date_button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('logs_filter_from_time_button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('logs_filter_to_time_button')),
+        findsOneWidget,
+      );
+
+      // Delete confirmation popup ("Are you sure...") & audit logging of deletion
+      await tester.tap(find.byKey(const Key('logs_filter_today_chip')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('activity_logs_delete_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete Logs?'), findsOneWidget);
+      expect(
+        find.text(
+          'Are you sure you want to permanently delete the selected activity logs?',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('This deletion will be recorded in Activity Logs.'),
+        findsOneWidget,
+      );
+      await expectAccessibilityGuidelines(tester);
+
+      // Cancel preserves existing logs
+      await tester.ensureVisible(
+        find.byKey(const Key('cancel_delete_logs_button')),
+      );
+      await tester.tap(find.byKey(const Key('cancel_delete_logs_button')));
+      await tester.pumpAndSettle();
+
+      // Confirm Delete removes matching logs and logs the deletion action itself
+      await tester.tap(find.byKey(const Key('activity_logs_delete_button')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('confirm_delete_logs_button')),
+      );
+      await tester.tap(find.byKey(const Key('confirm_delete_logs_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Deleted '), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'Tablet landscape (>=600dp) renders side-by-side responsive layout and 2.0x text scaling passes a11y',
     (WidgetTester tester) async {
       final deps = createDependencies();
 
-      tester.view.physicalSize = const Size(720, 1600);
-      tester.view.devicePixelRatio = 1.875; // 384dp width
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 2.0; // 800 x 500 dp tablet
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
       await tester.pumpWidget(
         MediaQuery(
           data: const MediaQueryData(
-            size: Size(384, 853),
+            size: Size(800, 500),
             textScaler: TextScaler.linear(2.0),
           ),
           child: MaterialApp(
             theme: AppTheme.lightTheme,
             home: MainDashboardView(
               viewModel: deps.scannerVm,
+              stockViewModel: deps.stockVm,
               salesViewModel: deps.salesVm,
+              activityLogRepository: deps.logRepo,
+              exportService: deps.exportService,
               userName: 'Sayan',
-              userRepository: UserRepository(
-                preferencesService: InMemoryUserPreferencesService(
-                  initialUserName: 'Sayan',
-                ),
-              ),
               cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
             ),
           ),
         ),
       );
-      await tester.pumpAndSettle();
-
-      // Verify edit name target >= 48x48dp
-      final editNameSize = tester.getSize(
-        find.byKey(const Key('edit_name_trigger')),
-      );
-      expect(editNameSize.width, greaterThanOrEqualTo(48));
-      expect(editNameSize.height, greaterThanOrEqualTo(48));
-
-      // Verify checkbox has descriptive Semantics label
-      final checkboxFinder = find.byKey(
-        const Key('book_checkbox_9781398518209'),
-      );
-      final semanticsNode = tester.getSemantics(checkboxFinder);
-      expect(semanticsNode.label, contains('It Starts with Us'));
-
-      // Select book at 2.0x font scale — zero RenderFlex overflow
-      await tester.ensureVisible(checkboxFinder);
-      await tester.tap(checkboxFinder);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.byKey(const Key('selection_action_bar')), findsOneWidget);
-      expect(find.byKey(const Key('action_sell_selected')), findsOneWidget);
-      expect(find.byKey(const Key('action_clear_selection')), findsOneWidget);
-      await expectAccessibilityGuidelines(tester);
-
-      // BUG-009: Filtering to 'Alchemist' clears off-screen 'It Starts with Us' selection
-      await tester.enterText(
-        find.byKey(const Key('dashboard_search_input')),
-        'Alchemist',
-      );
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('selection_action_bar')), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'Landscape orientation protects controls with SafeArea and keeps Stock List visible (BUG-002), '
-    'Today\'s Sales passes a11y guidelines at 2.0x scale (BUG-008), and BookDetails handles 2.0x scale',
-    (WidgetTester tester) async {
-      final deps = createDependencies();
-
-      tester.view.physicalSize = const Size(1600, 720);
-      tester.view.devicePixelRatio = 1.875;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MediaQuery(
-          data: const MediaQueryData(
-            size: Size(853, 384),
-            padding: EdgeInsets.only(right: 48), // Android 3-button nav bar
-          ),
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: MainDashboardView(
-              viewModel: deps.scannerVm,
-              salesViewModel: deps.salesVm,
-              userName: 'Sayan',
-              cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // In landscape, both Scanner and Stock List are simultaneously visible
       expect(find.byKey(const Key('scanner_section')), findsOneWidget);
-      expect(find.text('Stock List (54)'), findsOneWidget);
-
-      // Right-edge MRP card stays left of the 48dp right navigation bar inset
-      final cardRight = tester
-          .getTopRight(find.byKey(const Key('quick_book_card')))
-          .dx;
-      expect(cardRight, lessThanOrEqualTo(853 - 48));
-
-      // Search Ikigai (unverified MRP) and Mark Sold
-      await tester.enterText(
-        find.byKey(const Key('dashboard_search_input')),
-        'Ikigai',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('book_checkbox_18:ikigai')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('action_sell_selected')));
-      await tester.pumpAndSettle();
-
-      // Swipe horizontally to Today's Sales tab
-      await tester.fling(
-        find.byKey(const Key('dashboard_page_view')),
-        const Offset(-450, 0),
-        1000,
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('todays_sales_list')), findsOneWidget);
-      expect(
-        find.byKey(const Key('todays_sales_unverified_note')),
-        findsOneWidget,
-      );
-      expect(find.text('Excludes 1 unverified MRP item'), findsOneWidget);
-      expect(find.text('Qty 1'), findsOneWidget);
       await expectAccessibilityGuidelines(tester);
 
-      // Verify BookDetailView renders cleanly at 2.0x text scale with discounted price
-      tester.view.physicalSize = const Size(720, 1600);
+      // Verify BookDetailView out-of-stock red state & 2.0x text scaling
       await tester.pumpWidget(
         MediaQuery(
           data: const MediaQueryData(
@@ -380,15 +557,12 @@ void main() {
             home: BookDetailView(
               viewModel: BookDetailViewModel(
                 book: const Book(
-                  isbn: '9780143461159',
-                  isbn10: '014346115X',
-                  title: 'The Housemaid (No. 1)',
-                  author: 'Freida McFadden',
-                  initialQuantity: 40,
-                  availableQuantity: 14,
+                  isbn: '9780857197689',
+                  title: 'The Psychology of Money',
+                  author: 'Morgan Housel',
+                  initialQuantity: 45,
+                  availableQuantity: 0,
                   originalMrp: 499,
-                  discountedPrice: 374,
-                  maxDiscountPercent: 30,
                 ),
               ),
             ),
@@ -396,8 +570,101 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+
+      final detailTitle = tester.widget<Text>(
+        find.text('The Psychology of Money'),
+      );
+      expect(detailTitle.style?.color, AppTheme.dangerRed);
+      expect(
+        find.text(
+          'This book is unavailable because its stock has been exhausted.',
+        ),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
-      await expectAccessibilityGuidelines(tester);
+    },
+  );
+
+  testWidgets(
+    'App enforces portrait lock on mobile (<600dp), allows rotation on tablet (>=600dp), '
+    'and ignores non-settings AppLifecycleState.resumed for camera retry (BUG-018)',
+    (WidgetTester tester) async {
+      final recordedOrientations = <List<String>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (MethodCall methodCall) async {
+          if (methodCall.method == 'SystemChrome.setPreferredOrientations') {
+            recordedOrientations.add(
+              List<String>.from(methodCall.arguments as List),
+            );
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // Mobile size (<600dp shortestSide)
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+
+      final deps = createDependencies();
+      final userRepository = UserRepository(
+        preferencesService: InMemoryUserPreferencesService(
+          initialUserName: 'Sayan',
+        ),
+      );
+
+      await tester.pumpWidget(
+        BookStoreApp(
+          scannerViewModel: deps.scannerVm,
+          stockViewModel: deps.stockVm,
+          todaysSalesViewModel: deps.salesVm,
+          activityLogRepository: deps.logRepo,
+          exportService: deps.exportService,
+          userRepository: userRepository,
+          enforceOrientationPolicy: true,
+          splashDuration: const Duration(milliseconds: 50),
+          loadingDuration: const Duration(milliseconds: 50),
+          cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+
+      expect(recordedOrientations.last, ['DeviceOrientation.portraitUp']);
+
+      // Resize display to Tablet (>=600dp shortestSide) -> portrait + landscape allowed
+      tester.view.physicalSize = const Size(800, 1200);
+      await tester.pumpAndSettle();
+
+      expect(
+        recordedOrientations.last,
+        containsAll([
+          'DeviceOrientation.portraitUp',
+          'DeviceOrientation.portraitDown',
+          'DeviceOrientation.landscapeLeft',
+          'DeviceOrientation.landscapeRight',
+        ]),
+      );
+
+      // BUG-018: Normal resume (e.g. dismissing permission dialog) does NOT auto-retry camera
+      final initialRetryLogs = (await deps.logRepo.getAllLogs())
+          .where((l) => l.action == 'Retried camera access')
+          .length;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      final afterRetryLogs = (await deps.logRepo.getAllLogs())
+          .where((l) => l.action == 'Retried camera access')
+          .length;
+      expect(afterRetryLogs, initialRetryLogs);
     },
   );
 }

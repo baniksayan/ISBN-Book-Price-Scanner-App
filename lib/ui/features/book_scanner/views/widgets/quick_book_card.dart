@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/app_theme.dart';
 
-/// Minimalist result card displaying ONLY the book name, author, and original MRP,
-/// with an optional selection checkbox beside the book.
+/// Minimalist result card displaying the book name, author, and original MRP,
+/// with clear red highlighting when the book is out of stock.
 class QuickBookCard extends StatelessWidget {
   /// Creates a [QuickBookCard].
   const QuickBookCard({
@@ -12,6 +12,7 @@ class QuickBookCard extends StatelessWidget {
     required this.author,
     required this.originalMrp,
     required this.onTap,
+    this.isInStock = true,
     this.isSelected = false,
     this.onSelectionChanged,
     this.onDismiss,
@@ -23,6 +24,7 @@ class QuickBookCard extends StatelessWidget {
   final String author;
   final String originalMrp;
   final VoidCallback onTap;
+  final bool isInStock;
   final bool isSelected;
   final ValueChanged<bool>? onSelectionChanged;
   final VoidCallback? onDismiss;
@@ -33,6 +35,7 @@ class QuickBookCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final isLargeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final titleColor = isInStock ? AppTheme.inkPrimary : AppTheme.dangerRed;
 
     return Material(
       color: isSelected
@@ -43,6 +46,8 @@ class QuickBookCard extends StatelessWidget {
         side: BorderSide(
           color: isSelected
               ? AppTheme.accentTeal
+              : !isInStock
+              ? AppTheme.dangerRed.withValues(alpha: 0.35)
               : Colors.black.withValues(alpha: 0.08),
           width: isSelected ? 1.6 : 1.0,
         ),
@@ -56,7 +61,9 @@ class QuickBookCard extends StatelessWidget {
               child: Checkbox(
                 key: checkboxKey,
                 value: isSelected,
-                semanticLabel: 'Select $title by $author',
+                semanticLabel: isInStock
+                    ? 'Select $title by $author'
+                    : 'Select $title by $author (Out of stock)',
                 materialTapTargetSize: MaterialTapTargetSize.padded,
                 activeColor: AppTheme.accentTeal,
                 shape: RoundedRectangleBorder(
@@ -81,8 +88,8 @@ class QuickBookCard extends StatelessWidget {
                     16,
                   ),
                   child: isLargeText
-                      ? _buildStackedContent(textTheme)
-                      : _buildRowContent(textTheme),
+                      ? _buildStackedContent(textTheme, titleColor)
+                      : _buildRowContent(textTheme, titleColor),
                 ),
               ),
             ),
@@ -107,7 +114,7 @@ class QuickBookCard extends StatelessWidget {
     );
   }
 
-  Widget _buildRowContent(TextTheme textTheme) {
+  Widget _buildRowContent(TextTheme textTheme, Color titleColor) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -121,7 +128,7 @@ class QuickBookCard extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.titleMedium?.copyWith(
-                  color: AppTheme.inkPrimary,
+                  color: titleColor,
                   fontWeight: FontWeight.w700,
                   height: 1.2,
                 ),
@@ -136,6 +143,10 @@ class QuickBookCard extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
               ),
+              if (!isInStock) ...[
+                const SizedBox(height: 6),
+                const _OutOfStockLabel(),
+              ],
             ],
           ),
         ),
@@ -157,7 +168,7 @@ class QuickBookCard extends StatelessWidget {
               Text(
                 originalMrp,
                 style: textTheme.titleLarge?.copyWith(
-                  color: AppTheme.accentTeal,
+                  color: isInStock ? AppTheme.accentTeal : AppTheme.dangerRed,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -168,7 +179,7 @@ class QuickBookCard extends StatelessWidget {
     );
   }
 
-  Widget _buildStackedContent(TextTheme textTheme) {
+  Widget _buildStackedContent(TextTheme textTheme, Color titleColor) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,7 +187,7 @@ class QuickBookCard extends StatelessWidget {
         Text(
           title,
           style: textTheme.titleMedium?.copyWith(
-            color: AppTheme.inkPrimary,
+            color: titleColor,
             fontWeight: FontWeight.w700,
             height: 1.2,
           ),
@@ -189,6 +200,10 @@ class QuickBookCard extends StatelessWidget {
             fontWeight: FontWeight.w500,
           ),
         ),
+        if (!isInStock) ...[
+          const SizedBox(height: 6),
+          const _OutOfStockLabel(),
+        ],
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
@@ -204,13 +219,33 @@ class QuickBookCard extends StatelessWidget {
             Text(
               originalMrp,
               style: textTheme.titleLarge?.copyWith(
-                color: AppTheme.accentTeal,
+                color: isInStock ? AppTheme.accentTeal : AppTheme.dangerRed,
                 fontWeight: FontWeight.w800,
               ),
             ),
           ],
         ),
       ],
+    );
+  }
+}
+
+class _OutOfStockLabel extends StatelessWidget {
+  const _OutOfStockLabel();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppTheme.dangerRed.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        'Unavailable • Out of stock',
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: AppTheme.dangerRed, fontWeight: FontWeight.w700),
+      ),
     );
   }
 }

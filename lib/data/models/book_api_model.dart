@@ -1,4 +1,4 @@
-/// Raw data transfer model representing a book record from an API or database.
+/// Raw data transfer model representing a book record from an API or local store.
 class BookApiModel {
   /// Creates a [BookApiModel].
   const BookApiModel({
@@ -11,6 +11,8 @@ class BookApiModel {
     required this.remainingAvailableQty,
     required this.originalMrp,
     this.discountedPrice,
+    this.buyingPrice,
+    this.minSellingPrice,
     this.maxDiscountPercent,
     this.currencySymbol = '₹',
     this.publisher = '',
@@ -31,6 +33,8 @@ class BookApiModel {
           (json['remaining_available_qty'] as num?)?.toInt() ?? 0,
       originalMrp: (json['original_mrp'] as num?)?.toDouble(),
       discountedPrice: (json['discounted_price'] as num?)?.toDouble(),
+      buyingPrice: (json['buying_price'] as num?)?.toDouble(),
+      minSellingPrice: (json['min_selling_price'] as num?)?.toDouble(),
       maxDiscountPercent: (json['max_discount_percent'] as num?)?.toDouble(),
       currencySymbol: json['currency_symbol'] as String? ?? '₹',
       publisher: json['publisher'] as String? ?? '',
@@ -48,6 +52,8 @@ class BookApiModel {
   final int remainingAvailableQty;
   final double? originalMrp;
   final double? discountedPrice;
+  final double? buyingPrice;
+  final double? minSellingPrice;
   final double? maxDiscountPercent;
   final String currencySymbol;
   final String publisher;
@@ -66,6 +72,8 @@ class BookApiModel {
       'remaining_available_qty': remainingAvailableQty,
       'original_mrp': originalMrp,
       'discounted_price': discountedPrice,
+      'buying_price': buyingPrice,
+      'min_selling_price': minSellingPrice,
       'max_discount_percent': maxDiscountPercent,
       'currency_symbol': currencySymbol,
       'publisher': publisher,

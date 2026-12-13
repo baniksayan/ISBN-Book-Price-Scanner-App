@@ -59,6 +59,20 @@ class BookDetailView extends StatelessWidget {
                           _DetailRow(
                             label: 'Maximum Discount',
                             value: viewModel.maxDiscountLabel,
+                          ),
+                          _DetailRow(
+                            label: 'Our Buying Price',
+                            value: viewModel.buyingPriceLabel,
+                          ),
+                          _DetailRow(
+                            label: 'Minimum Selling Price',
+                            value: viewModel.minSellingPriceLabel,
+                            valueStyle: textTheme.titleMedium?.copyWith(
+                              color: viewModel.isBlockedBelowMinPrice
+                                  ? AppTheme.dangerRed
+                                  : AppTheme.inkPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
                             isLast: true,
                           ),
                         ],
@@ -112,6 +126,9 @@ class _HeaderCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final titleColor = viewModel.isInStock
+        ? AppTheme.inkPrimary
+        : AppTheme.dangerRed;
 
     return Card(
       child: Padding(
@@ -124,7 +141,7 @@ class _HeaderCard extends StatelessWidget {
               child: Text(
                 viewModel.title,
                 style: textTheme.headlineSmall?.copyWith(
-                  color: AppTheme.inkPrimary,
+                  color: titleColor,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -136,13 +153,86 @@ class _HeaderCard extends StatelessWidget {
                 color: AppTheme.inkSecondary,
               ),
             ),
-            if (viewModel.isbn.isNotEmpty ||
+            if (!viewModel.isInStock) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.dangerRed.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppTheme.dangerRed.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      size: 18,
+                      color: AppTheme.dangerRed,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        viewModel.unavailabilityNotice,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppTheme.dangerRed,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (viewModel.isBlockedBelowMinPrice) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.dangerRed.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppTheme.dangerRed.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.gpp_maybe_outlined,
+                      size: 18,
+                      color: AppTheme.dangerRed,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        viewModel.minPriceBlockedNotice,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppTheme.dangerRed,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (viewModel.categoryLabel.isNotEmpty ||
+                viewModel.isbn.isNotEmpty ||
                 (viewModel.isbn10 != null && viewModel.isbn10!.isNotEmpty)) ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (viewModel.categoryLabel.isNotEmpty)
+                    _InfoChip(label: viewModel.categoryLabel),
                   if (viewModel.isbn.isNotEmpty)
                     _InfoChip(label: 'ISBN-13 ${viewModel.isbn}'),
                   if (viewModel.isbn10 != null && viewModel.isbn10!.isNotEmpty)

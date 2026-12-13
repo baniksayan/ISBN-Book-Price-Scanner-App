@@ -11,13 +11,19 @@ class SalesBatchResult {
   const SalesBatchResult({
     required this.recordedCount,
     required this.skippedOutOfStockCount,
+    this.skippedBelowMinPriceCount = 0,
+    this.recordedBooks = const [],
+    this.blockedMinPriceBooks = const [],
   });
 
   final int recordedCount;
   final int skippedOutOfStockCount;
+  final int skippedBelowMinPriceCount;
+  final List<Book> recordedBooks;
+  final List<Book> blockedMinPriceBooks;
 }
 
-/// Repository coordinating Today's Sales persistence and stock updates.
+/// Repository coordinating daily sales history persistence and stock updates.
 class SalesRepository {
   /// Creates a [SalesRepository].
   SalesRepository({required this._salesService, required this._bookRepository});
@@ -25,39 +31,64 @@ class SalesRepository {
   final SalesService _salesService;
   final BookRepository _bookRepository;
 
-  /// Loads today's sale records and syncs persisted stock adjustments.
-  Future<List<SaleRecord>> loadTodaysSales({DateTime? now}) async {
-    final today = now ?? DateTime.now();
-    final adjustments = await _salesService.fetchStockAdjustments();
-    await _bookRepository.syncStockAdjustments(adjustments);
-    return _salesService.fetchSalesForDate(today);
+  /// Loads all historical sales and syncs persisted stock adjustments when needed.
+  Future<List<SaleRecord>> loadAllSales() async {
+    if (!_bookRepository.persistsStockDirectly) {
+      final adjustments = await _salesService.fetchStockAdjustments();
+      await _bookRepository.syncStockAdjustments(adjustments);
+    }
+    return _salesService.fetchAllSales();
   }
 
-  /// Records a sale of 1 unit for each in-stock book in [books].
+  /// Loads sales for [date] (defaults to today) and syncs stock adjustments when needed.
+  Future<List<SaleRecord>> loadTodaysSales({DateTime? now}) async {
+    final targetDate = now ?? DateTime.now();
+    if (!_bookRepository.persistsStockDirectly) {
+      final adjustments = await _salesService.fetchStockAdjustments();
+      await _bookRepository.syncStockAdjustments(adjustments);
+    }
+    return _salesService.fetchSalesForDate(targetDate);
+  }
+
+  /// Records a sale of 1 unit for each eligible in-stock book in [books].
+  ///
+  /// Books whose selling price falls below their configured `minSellingPrice`
+  /// floor are skipped and returned in [SalesBatchResult.blockedMinPriceBooks].
   Future<SalesBatchResult> recordSales(
     List<Book> books, {
     DateTime? now,
   }) async {
     final today = now ?? DateTime.now();
     final inStockBooks = books.where((b) => b.isInStock).toList();
-    final skippedCount = books.length - inStockBooks.length;
+    final skippedOutOfStockCount = books.length - inStockBooks.length;
 
-    if (inStockBooks.isEmpty) {
+    final blockedMinPriceBooks = inStockBooks
+        .where((b) => b.isBlockedBelowMinPrice)
+        .toList(growable: false);
+    final sellableBooks = inStockBooks
+        .where((b) => !b.isBlockedBelowMinPrice)
+        .toList(growable: false);
+
+    if (sellableBooks.isEmpty) {
       return SalesBatchResult(
         recordedCount: 0,
-        skippedOutOfStockCount: skippedCount,
+        skippedOutOfStockCount: skippedOutOfStockCount,
+        skippedBelowMinPriceCount: blockedMinPriceBooks.length,
+        blockedMinPriceBooks: blockedMinPriceBooks,
       );
     }
 
     final existing = await _salesService.fetchSalesForDate(today);
-    final keysToSell = inStockBooks.map((b) => b.catalogKey).toList();
+    final keysToSell = sellableBooks.map((b) => b.catalogKey).toList();
 
     await _bookRepository.adjustStockByKeys(keysToSell, soldDelta: 1);
-    await _incrementPersistedAdjustments(keysToSell, soldDelta: 1);
+    if (!_bookRepository.persistsStockDirectly) {
+      await _incrementPersistedAdjustments(keysToSell, soldDelta: 1);
+    }
 
     final newRecords = <SaleRecord>[];
-    for (var i = 0; i < inStockBooks.length; i++) {
-      final book = inStockBooks[i];
+    for (var i = 0; i < sellableBooks.length; i++) {
+      final book = sellableBooks[i];
       newRecords.add(
         SaleRecord(
           id: '${today.microsecondsSinceEpoch}_$i',
@@ -65,6 +96,7 @@ class SalesRepository {
           isbn: book.isbn,
           title: book.title,
           author: book.author,
+          category: book.category,
           unitMrp: book.originalMrp,
           unitSellingPrice: book.discountedPrice,
           currencySymbol: book.currencySymbol,
@@ -78,8 +110,11 @@ class SalesRepository {
     await _salesService.saveSalesForDate(today, updatedSales);
 
     return SalesBatchResult(
-      recordedCount: inStockBooks.length,
-      skippedOutOfStockCount: skippedCount,
+      recordedCount: sellableBooks.length,
+      skippedOutOfStockCount: skippedOutOfStockCount,
+      skippedBelowMinPriceCount: blockedMinPriceBooks.length,
+      recordedBooks: List.unmodifiable(sellableBooks),
+      blockedMinPriceBooks: blockedMinPriceBooks,
     );
   }
 
@@ -88,29 +123,33 @@ class SalesRepository {
     if (books.isEmpty) return 0;
     final keys = books.map((b) => b.catalogKey).toList();
     await _bookRepository.adjustStockByKeys(keys, restockedDelta: 1);
-    await _incrementPersistedAdjustments(keys, restockedDelta: 1);
+    if (!_bookRepository.persistsStockDirectly) {
+      await _incrementPersistedAdjustments(keys, restockedDelta: 1);
+    }
     return books.length;
   }
 
-  /// Removes [record] from today's sales and restores its sold stock quantity.
-  Future<List<SaleRecord>> undoSale(SaleRecord record, {DateTime? now}) async {
-    final today = now ?? DateTime.now();
-    final existing = await _salesService.fetchSalesForDate(today);
+  /// Removes [record] from its sale date and restores its sold stock quantity.
+  Future<List<SaleRecord>> undoSale(SaleRecord record) async {
+    final saleDate = record.soldAt;
+    final existing = await _salesService.fetchSalesForDate(saleDate);
     final updated = existing
         .where((item) => item.id != record.id)
         .toList(growable: false);
 
     if (updated.length != existing.length) {
-      await _salesService.saveSalesForDate(today, updated);
+      await _salesService.saveSalesForDate(saleDate, updated);
       await _bookRepository.adjustStockByKeys([
         record.catalogKey,
       ], soldDelta: -record.quantity);
-      await _incrementPersistedAdjustments([
-        record.catalogKey,
-      ], soldDelta: -record.quantity);
+      if (!_bookRepository.persistsStockDirectly) {
+        await _incrementPersistedAdjustments([
+          record.catalogKey,
+        ], soldDelta: -record.quantity);
+      }
     }
 
-    return updated;
+    return _salesService.fetchAllSales();
   }
 
   Future<void> _incrementPersistedAdjustments(

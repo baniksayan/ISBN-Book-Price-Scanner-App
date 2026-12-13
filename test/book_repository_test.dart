@@ -3,6 +3,8 @@ import 'package:book_store/data/repositories/book_repository.dart';
 import 'package:book_store/data/services/book_inventory_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/test_book_fixtures.dart';
+
 class _SpyInventoryService implements BookInventoryService {
   _SpyInventoryService(this._delegate);
 
@@ -29,7 +31,9 @@ void main() {
     late BookRepository repository;
 
     setUp(() {
-      spyService = _SpyInventoryService(LocalBookInventoryService());
+      spyService = _SpyInventoryService(
+        LocalBookInventoryService(seedBooks: bookCatalogSeed),
+      );
       repository = BookRepository(inventoryService: spyService);
     });
 

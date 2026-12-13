@@ -7,6 +7,7 @@ class SaleRecord {
     required this.isbn,
     required this.title,
     required this.author,
+    this.category = '',
     required this.unitMrp,
     this.unitSellingPrice,
     this.currencySymbol = '₹',
@@ -22,6 +23,7 @@ class SaleRecord {
       isbn: json['isbn'] as String? ?? '',
       title: json['title'] as String? ?? '',
       author: json['author'] as String? ?? '',
+      category: json['category'] as String? ?? '',
       unitMrp: (json['unit_mrp'] as num?)?.toDouble(),
       unitSellingPrice: (json['unit_selling_price'] as num?)?.toDouble(),
       currencySymbol: json['currency_symbol'] as String? ?? '₹',
@@ -36,6 +38,7 @@ class SaleRecord {
   final String isbn;
   final String title;
   final String author;
+  final String category;
   final double? unitMrp;
   final double? unitSellingPrice;
   final String currencySymbol;
@@ -56,6 +59,7 @@ class SaleRecord {
       'isbn': isbn,
       'title': title,
       'author': author,
+      'category': category,
       'unit_mrp': unitMrp,
       'unit_selling_price': unitSellingPrice,
       'currency_symbol': currencySymbol,

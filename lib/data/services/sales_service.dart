@@ -47,8 +47,11 @@ class StockAdjustment {
   };
 }
 
-/// Contract for persisting Today's Sales records and stock quantity adjustments.
+/// Contract for persisting daily sales records across all dates and stock deltas.
 abstract interface class SalesService {
+  /// Returns all sale records persisted across all dates (newest first).
+  Future<List<SaleRecord>> fetchAllSales();
+
   /// Returns sale records saved for the calendar day of [date].
   Future<List<SaleRecord>> fetchSalesForDate(DateTime date);
 
@@ -82,17 +85,31 @@ class SharedPreferencesSalesService implements SalesService {
     return '$_salesPrefix$y-$m-$d';
   }
 
-  @override
-  Future<List<SaleRecord>> fetchSalesForDate(DateTime date) async {
-    final prefs = await _preferencesProvider();
-    final raw = prefs.getString(_dateKey(date));
+  List<SaleRecord> _decodeRecords(String? raw) {
     if (raw == null || raw.isEmpty) return const [];
-
     final decoded = jsonDecode(raw) as List<dynamic>;
     return decoded
         .whereType<Map<String, dynamic>>()
         .map(SaleRecord.fromJson)
         .toList(growable: false);
+  }
+
+  @override
+  Future<List<SaleRecord>> fetchAllSales() async {
+    final prefs = await _preferencesProvider();
+    final all = <SaleRecord>[];
+    for (final key in prefs.getKeys()) {
+      if (!key.startsWith(_salesPrefix)) continue;
+      all.addAll(_decodeRecords(prefs.getString(key)));
+    }
+    all.sort((a, b) => b.soldAt.compareTo(a.soldAt));
+    return all;
+  }
+
+  @override
+  Future<List<SaleRecord>> fetchSalesForDate(DateTime date) async {
+    final prefs = await _preferencesProvider();
+    return _decodeRecords(prefs.getString(_dateKey(date)));
   }
 
   @override
@@ -131,12 +148,20 @@ class InMemorySalesService implements SalesService {
   /// Creates an [InMemorySalesService].
   InMemorySalesService({
     List<SaleRecord>? initialTodaysSales,
+    List<SaleRecord>? initialAllSales,
     Map<String, StockAdjustment>? initialStockAdjustments,
-  }) : _salesByDate = {
-         if (initialTodaysSales != null)
-           _dateKey(DateTime.now()): List.of(initialTodaysSales),
-       },
-       _stockAdjustments = Map.of(initialStockAdjustments ?? const {});
+  }) : _salesByDate = {},
+       _stockAdjustments = Map.of(initialStockAdjustments ?? const {}) {
+    if (initialTodaysSales != null) {
+      _salesByDate[_dateKey(DateTime.now())] = List.of(initialTodaysSales);
+    }
+    if (initialAllSales != null) {
+      for (final record in initialAllSales) {
+        final key = _dateKey(record.soldAt);
+        _salesByDate.putIfAbsent(key, () => []).add(record);
+      }
+    }
+  }
 
   final Map<String, List<SaleRecord>> _salesByDate;
   Map<String, StockAdjustment> _stockAdjustments;
@@ -146,6 +171,14 @@ class InMemorySalesService implements SalesService {
     final m = date.month.toString().padLeft(2, '0');
     final d = date.day.toString().padLeft(2, '0');
     return '$y-$m-$d';
+  }
+
+  @override
+  Future<List<SaleRecord>> fetchAllSales() async {
+    final all = <SaleRecord>[
+      for (final entries in _salesByDate.values) ...entries,
+    ]..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+    return List.unmodifiable(all);
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../../../domain/models/book.dart';
+import '../../../core/formatters/indian_number_formatter.dart';
 import 'book_scanner_view_model.dart';
 
 /// ViewModel preparing essential pricing and inventory details for [BookDetailView].
@@ -17,6 +18,7 @@ class BookDetailViewModel extends ChangeNotifier {
   String get author => _book.author;
   String get isbn => _book.isbn;
   String? get isbn10 => _book.isbn10;
+  String get categoryLabel => _book.category.trim();
 
   String get originalMrpLabel {
     final mrp = _book.originalMrp;
@@ -36,6 +38,24 @@ class BookDetailViewModel extends ChangeNotifier {
     );
   }
 
+  String get buyingPriceLabel {
+    final cost = _book.buyingPrice;
+    if (cost == null) return 'Not set';
+    return BookScannerViewModel.formatPrice(
+      cost,
+      currencySymbol: _book.currencySymbol,
+    );
+  }
+
+  String get minSellingPriceLabel {
+    final minPrice = _book.minSellingPrice;
+    if (minPrice == null) return 'Not set';
+    return BookScannerViewModel.formatPrice(
+      minPrice,
+      currencySymbol: _book.currencySymbol,
+    );
+  }
+
   String get savingsLabel {
     final savings = _book.savingsAmount;
     if (savings == null) return 'Not set';
@@ -46,7 +66,7 @@ class BookDetailViewModel extends ChangeNotifier {
   }
 
   String get maxDiscountLabel {
-    final maxDiscount = _book.maxDiscountPercent;
+    final maxDiscount = _book.effectiveMaxDiscountPercent;
     if (maxDiscount == null) return 'Not set';
     return '${_formatPercent(maxDiscount)}%';
   }
@@ -57,14 +77,26 @@ class BookDetailViewModel extends ChangeNotifier {
     return '${_formatPercent(applied)}% (Save $savingsLabel)';
   }
 
-  String get initialQuantityLabel => '${_book.initialQuantity}';
-  String get availableQuantityLabel => '${_book.availableQuantity}';
-  String get soldQuantityLabel => '${_book.soldQuantity}';
+  String get initialQuantityLabel =>
+      IndianNumberFormatter.formatInt(_book.initialQuantity);
+
+  String get availableQuantityLabel =>
+      IndianNumberFormatter.formatInt(_book.availableQuantity);
+
+  String get soldQuantityLabel =>
+      IndianNumberFormatter.formatInt(_book.soldQuantity);
 
   bool get isInStock => _book.isInStock;
   bool get hasDiscountedPrice => _book.discountedPrice != null;
+  bool get isBlockedBelowMinPrice => _book.isBlockedBelowMinPrice;
 
   String get stockStatusLabel => _book.isInStock ? 'In Stock' : 'Out of Stock';
+
+  String get unavailabilityNotice =>
+      'This book is unavailable because its stock has been exhausted.';
+
+  String get minPriceBlockedNotice =>
+      'Sale blocked: active selling price is below minimum price floor ($minSellingPriceLabel).';
 
   static String _formatPercent(double value) {
     return value == value.roundToDouble()
