@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../domain/models/sale_record.dart';
 import '../../../../domain/models/sales_analytics.dart';
 import '../../../core/app_theme.dart';
+import '../../../core/widgets/store_loading_indicator.dart';
 import '../view_models/todays_sales_view_model.dart';
 import 'widgets/revert_sale_dialog.dart';
 import 'widgets/sales_charts.dart';
@@ -55,11 +56,10 @@ class TodaysSalesView extends StatelessWidget {
       listenable: viewModel,
       builder: (context, _) {
         if (viewModel.isLoading) {
-          return const Center(
-            child: CircularProgressIndicator(
-              color: AppTheme.accentTeal,
-              semanticsLabel: 'Loading Sales & Analytics',
-            ),
+          return const StoreLoadingState(
+            message: 'Loading Sales & Analytics...',
+            subtitle: 'Preparing book-wise insights and daily history',
+            semanticsLabel: 'Loading Sales & Analytics',
           );
         }
 

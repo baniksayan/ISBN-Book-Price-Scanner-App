@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../domain/models/book.dart';
 import '../../../core/app_theme.dart';
+import '../../../core/widgets/store_loading_indicator.dart';
 import '../view_models/stock_inventory_view_model.dart';
 
 /// Dedicated Stock Management tab displaying complete book inventory,
@@ -81,11 +82,11 @@ class _StockInventoryViewState extends State<StockInventoryView> {
                   ),
                   Expanded(
                     child: vm.isLoading
-                        ? const Center(
-                            child: CircularProgressIndicator(
-                              color: AppTheme.accentTeal,
-                              semanticsLabel: 'Loading stock inventory',
-                            ),
+                        ? const StoreLoadingState(
+                            message: 'Loading stock inventory...',
+                            subtitle:
+                                'Syncing offline book quantities and prices',
+                            semanticsLabel: 'Loading stock inventory',
                           )
                         : books.isEmpty
                         ? _EmptyStockState(

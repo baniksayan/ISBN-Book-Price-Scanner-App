@@ -1860,21 +1860,31 @@ class _LoadingBanner extends StatelessWidget {
       liveRegion: true,
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2.4),
+              Container(
+                width: 34,
+                height: 34,
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppTheme.accentTeal.withValues(alpha: 0.1),
+                ),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.6,
+                  strokeCap: StrokeCap.round,
+                  color: AppTheme.accentTeal,
+                  backgroundColor: AppTheme.accentTeal.withValues(alpha: 0.18),
+                ),
               ),
               const SizedBox(width: 12),
               Text(
                 'Looking up book...',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: AppTheme.inkPrimary,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],

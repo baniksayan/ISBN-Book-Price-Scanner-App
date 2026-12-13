@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../data/services/export_service.dart';
 import '../../../../domain/models/activity_log.dart';
 import '../../../core/app_theme.dart';
+import '../../../core/widgets/store_loading_indicator.dart';
 import '../view_models/activity_logs_view_model.dart';
 import 'widgets/delete_activity_logs_dialog.dart';
 
@@ -256,10 +257,9 @@ class _ActivityLogsViewState extends State<ActivityLogsView> {
                     ),
                     Expanded(
                       child: vm.isLoading
-                          ? const Center(
-                              child: CircularProgressIndicator(
-                                color: AppTheme.accentTeal,
-                              ),
+                          ? const StoreLoadingState(
+                              message: 'Loading activity logs...',
+                              subtitle: 'Reading offline audit history',
                             )
                           : logs.isEmpty
                           ? _EmptyLogsState(

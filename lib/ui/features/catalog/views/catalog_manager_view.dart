@@ -6,6 +6,7 @@ import '../../../../data/repositories/category_repository.dart';
 import '../../../../domain/models/book.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/formatters/indian_number_formatter.dart';
+import '../../../core/widgets/store_loading_indicator.dart';
 import '../view_models/book_form_view_model.dart';
 import '../view_models/catalog_manager_view_model.dart';
 import 'book_form_view.dart';
@@ -191,10 +192,10 @@ class _CatalogManagerViewState extends State<CatalogManagerView> {
                     ),
                     Expanded(
                       child: vm.isLoading
-                          ? const Center(
-                              child: CircularProgressIndicator(
-                                color: AppTheme.accentTeal,
-                              ),
+                          ? const StoreLoadingState(
+                              message: 'Updating catalog...',
+                              subtitle:
+                                  'Loading offline books and pricing tiers',
                             )
                           : books.isEmpty
                           ? _EmptyCatalogView(

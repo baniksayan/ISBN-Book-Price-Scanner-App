@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../domain/models/book_category.dart';
 import '../../../core/app_theme.dart';
+import '../../../core/widgets/store_loading_indicator.dart';
 import '../view_models/category_manager_view_model.dart';
 import 'widgets/category_form_dialog.dart';
 import 'widgets/delete_category_dialog.dart';
@@ -97,10 +98,9 @@ class _CategoryManagerViewState extends State<CategoryManagerView> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 820),
                 child: vm.isLoading
-                    ? const Center(
-                        child: CircularProgressIndicator(
-                          color: AppTheme.accentTeal,
-                        ),
+                    ? const StoreLoadingState(
+                        message: 'Loading book categories...',
+                        subtitle: 'Calculating dynamic pool stock counts',
                       )
                     : summaries.isEmpty
                     ? Center(

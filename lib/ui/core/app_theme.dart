@@ -63,6 +63,11 @@ abstract final class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
       ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: accentTeal,
+        circularTrackColor: accentTeal.withValues(alpha: 0.14),
+        linearTrackColor: accentTeal.withValues(alpha: 0.14),
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: inkPrimary,

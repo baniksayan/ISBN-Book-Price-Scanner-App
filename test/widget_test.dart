@@ -121,6 +121,7 @@ void main() {
 
       // 1. Splash screen
       expect(find.text('Book Store'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
       await tester.pump(const Duration(milliseconds: 320));
       await tester.pumpAndSettle();
 
@@ -134,8 +135,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
 
-      // 3. Loading splash screen
+      // 3. Loading splash screen with orbital loader & status badge
       expect(find.text('Welcome, Sayan'), findsOneWidget);
+      expect(find.text('Starting ISBN barcode scanner...'), findsOneWidget);
+      await expectAccessibilityGuidelines(tester);
       await tester.pump(const Duration(milliseconds: 450));
       await tester.pumpAndSettle();
 
