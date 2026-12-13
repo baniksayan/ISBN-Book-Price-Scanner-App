@@ -5,34 +5,69 @@ import '../../../../domain/models/sales_analytics.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/store_loading_indicator.dart';
 import '../view_models/todays_sales_view_model.dart';
+import 'all_sales_entries_view.dart';
+import 'widgets/edit_sale_price_dialog.dart';
 import 'widgets/revert_sale_dialog.dart';
+import 'widgets/sale_bill_pad_dialog.dart';
+import 'widgets/sale_entry_cards.dart';
 import 'widgets/sales_charts.dart';
 
-/// Full Sales History & Book-Wise Analytics view with date filtering,
-/// modern chart visualizations, confirmation-gated sale revert, and PDF export.
-class TodaysSalesView extends StatelessWidget {
+/// Full Sales History & Book-Wise Analytics view with custom date range
+/// filtering, editable bill prices & bill pad preview, non-duplicate unified
+/// breakdown (capped to 3 preview items + "See More"), market-style daily chart,
+/// sale reversal, and PDF report export.
+class TodaysSalesView extends StatefulWidget {
   /// Creates a [TodaysSalesView].
   const TodaysSalesView({
     super.key,
     required this.viewModel,
+    this.staffName,
     this.onConfirmUndoSale,
+    this.onEditSalePrice,
     this.onExportPdf,
   });
 
   final TodaysSalesViewModel viewModel;
+  final String? staffName;
   final Future<void> Function(SaleRecord record)? onConfirmUndoSale;
+  final Future<void> Function(SaleRecord record, double newUnitPrice)?
+  onEditSalePrice;
   final Future<void> Function()? onExportPdf;
 
-  Future<void> _pickDate(BuildContext context) async {
+  @override
+  State<TodaysSalesView> createState() => _TodaysSalesViewState();
+}
+
+class _TodaysSalesViewState extends State<TodaysSalesView> {
+  static const int _previewLimit = 3;
+
+  SalesBreakdownMode _breakdownMode = SalesBreakdownMode.bills;
+
+  Future<void> _pickDateRange(BuildContext context) async {
     final now = DateTime.now();
-    final picked = await showDatePicker(
+    final vm = widget.viewModel;
+    final picked = await showDateRangePicker(
       context: context,
-      initialDate: viewModel.selectedDate,
+      initialDateRange: DateTimeRange(start: vm.rangeStart, end: vm.rangeEnd),
       firstDate: DateTime(2020),
       lastDate: DateTime(now.year + 1, 12, 31),
+      helpText: 'Select Date Range (From – To)',
+      saveText: 'Apply',
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: Theme.of(context).colorScheme.copyWith(
+              primary: AppTheme.accentTeal,
+              onPrimary: Colors.white,
+              secondaryContainer: AppTheme.accentTeal.withValues(alpha: 0.14),
+            ),
+          ),
+          child: child!,
+        );
+      },
     );
-    if (picked != null) {
-      viewModel.selectDate(picked);
+    if (picked != null && mounted) {
+      vm.selectDateRange(picked.start, picked.end);
     }
   }
 
@@ -41,17 +76,68 @@ class TodaysSalesView extends StatelessWidget {
       context: context,
       builder: (_) => RevertSaleDialog(
         bookTitle: record.title,
-        quantityLabel: viewModel.formatCount(record.quantity),
+        quantityLabel: widget.viewModel.formatCount(record.quantity),
       ),
     );
 
-    if (confirmed == true && onConfirmUndoSale != null) {
-      await onConfirmUndoSale!(record);
+    if (confirmed == true && widget.onConfirmUndoSale != null) {
+      await widget.onConfirmUndoSale!(record);
     }
+  }
+
+  Future<void> _handleEditPriceTap(
+    BuildContext context,
+    SaleRecord record,
+  ) async {
+    final updatedPrice = await showDialog<double>(
+      context: context,
+      builder: (_) => EditSalePriceDialog(record: record),
+    );
+    if (updatedPrice == null || !mounted) return;
+
+    if (widget.onEditSalePrice != null) {
+      await widget.onEditSalePrice!(record, updatedPrice);
+    } else {
+      await widget.viewModel.updateSalePrice(record, updatedPrice);
+    }
+  }
+
+  Future<void> _handleViewBillPad(
+    BuildContext context,
+    SaleRecord record,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => SaleBillPadDialog(
+        viewModel: widget.viewModel,
+        recordId: record.id,
+        staffName: widget.staffName,
+        onEditPrice: (latestRecord) =>
+            _handleEditPriceTap(dialogContext, latestRecord),
+      ),
+    );
+  }
+
+  Future<void> _openAllSalesEntries(BuildContext context) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (routeContext) => AllSalesEntriesView(
+          viewModel: widget.viewModel,
+          initialMode: _breakdownMode,
+          onViewBillPad: (record) => _handleViewBillPad(routeContext, record),
+          onEditPrice: (record) => _handleEditPriceTap(routeContext, record),
+          onUndoSale: widget.onConfirmUndoSale != null
+              ? (record) => _handleRevertTap(routeContext, record)
+              : null,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final viewModel = widget.viewModel;
+
     return ListenableBuilder(
       listenable: viewModel,
       builder: (context, _) {
@@ -66,6 +152,17 @@ class TodaysSalesView extends StatelessWidget {
         final sales = viewModel.sales;
         final scoped = viewModel.scopedAnalytics;
         final overall = viewModel.overallAnalytics;
+        final insights = viewModel.insightsAnalytics;
+        final marketSeries = viewModel.marketChartSeries;
+
+        final bookStats = scoped.bookBreakdown;
+        final activeListLength = _breakdownMode == SalesBreakdownMode.bills
+            ? sales.length
+            : bookStats.length;
+        final visibleCount = activeListLength > _previewLimit
+            ? _previewLimit
+            : activeListLength;
+        final hasMoreEntries = activeListLength > _previewLimit;
 
         return SafeArea(
           top: false,
@@ -79,8 +176,8 @@ class TodaysSalesView extends StatelessWidget {
                 children: [
                   _FilterAndExportBar(
                     viewModel: viewModel,
-                    onPickDate: () => _pickDate(context),
-                    onExportPdf: onExportPdf,
+                    onPickDateRange: () => _pickDateRange(context),
+                    onExportPdf: widget.onExportPdf,
                   ),
                   const SizedBox(height: 12),
                   _SummaryCard(viewModel: viewModel),
@@ -94,62 +191,138 @@ class TodaysSalesView extends StatelessWidget {
                     if (sales.isEmpty)
                       _EmptySalesCard(
                         title: 'No sales on ${viewModel.activeScopeLabel}',
-                        subtitle: 'Pick another date or switch to All Time to inspect historical sales.',
+                        subtitle: 'Pick another date range or switch to All Time to inspect historical sales.',
                       )
                     else ...[
-                      _SectionHeading(
-                        title:
-                            'Book-Wise Sales (${scoped.bookBreakdown.length})',
-                      ),
-                      const SizedBox(height: 8),
-                      for (var i = 0; i < scoped.bookBreakdown.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 8),
-                        _BookWiseStatCard(
-                          stat: scoped.bookBreakdown[i],
-                          copiesLabel: viewModel.formatCount(
-                            scoped.bookBreakdown[i].copiesSold,
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        alignment: WrapAlignment.spaceBetween,
+                        children: [
+                          _SectionHeading(
+                            title: _breakdownMode == SalesBreakdownMode.bills
+                                ? 'Sold Bills (${viewModel.formatCount(sales.length)})'
+                                : 'Book Totals (${viewModel.formatCount(bookStats.length)})',
                           ),
-                          revenueLabel: viewModel.formatBookStatRevenue(
-                            scoped.bookBreakdown[i],
+                          SegmentedButton<SalesBreakdownMode>(
+                            key: const Key('sales_breakdown_mode_toggle'),
+                            showSelectedIcon: false,
+                            segments: [
+                              ButtonSegment<SalesBreakdownMode>(
+                                value: SalesBreakdownMode.bills,
+                                label: Text(
+                                  'Bills (${viewModel.formatCount(sales.length)})',
+                                ),
+                              ),
+                              ButtonSegment<SalesBreakdownMode>(
+                                value: SalesBreakdownMode.byBook,
+                                label: Text(
+                                  'By Book (${viewModel.formatCount(bookStats.length)})',
+                                ),
+                              ),
+                            ],
+                            selected: {_breakdownMode},
+                            onSelectionChanged: (sel) =>
+                                setState(() => _breakdownMode = sel.first),
                           ),
-                        ),
-                      ],
-                      const SizedBox(height: 18),
-                      _SectionHeading(
-                        title:
-                            'Sales Transactions (${viewModel.formatCount(sales.length)})',
+                        ],
                       ),
-                      const SizedBox(height: 8),
-                      for (var i = 0; i < sales.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 8),
-                        _SaleRecordCard(
-                          record: sales[i],
-                          qtyLabel: viewModel.formatCount(sales[i].quantity),
-                          priceLabel: viewModel.formatRecordPrice(sales[i]),
-                          dateLabel: viewModel.formatDateLabel(sales[i].soldAt),
-                          timeLabel: viewModel.formatSaleTime(sales[i]),
-                          onUndo: onConfirmUndoSale != null
-                              ? () => _handleRevertTap(context, sales[i])
-                              : null,
+                      const SizedBox(height: 10),
+                      if (_breakdownMode == SalesBreakdownMode.bills)
+                        for (var i = 0; i < visibleCount; i++) ...[
+                          if (i > 0) const SizedBox(height: 8),
+                          SaleBillCard(
+                            record: sales[i],
+                            qtyLabel: viewModel.formatCount(sales[i].quantity),
+                            priceLabel: viewModel.formatRecordPrice(sales[i]),
+                            baselinePriceLabel:
+                                sales[i].hasManualPriceAdjustment
+                                ? viewModel.formatCurrencyAmount(
+                                    sales[i].baselineListedPrice! *
+                                        sales[i].quantity,
+                                    symbol: sales[i].currencySymbol,
+                                  )
+                                : null,
+                            dateLabel: viewModel.formatDateLabel(
+                              sales[i].soldAt,
+                            ),
+                            timeLabel: viewModel.formatSaleTime(sales[i]),
+                            onViewBillPad: () =>
+                                _handleViewBillPad(context, sales[i]),
+                            onEditPrice: () =>
+                                _handleEditPriceTap(context, sales[i]),
+                            onUndo: widget.onConfirmUndoSale != null
+                                ? () => _handleRevertTap(context, sales[i])
+                                : null,
+                          ),
+                        ]
+                      else
+                        for (var i = 0; i < visibleCount; i++) ...[
+                          if (i > 0) const SizedBox(height: 8),
+                          BookSalesSummaryCard(
+                            stat: bookStats[i],
+                            copiesLabel: viewModel.formatCount(
+                              bookStats[i].copiesSold,
+                            ),
+                            billsLabel: viewModel.formatCount(
+                              bookStats[i].transactionCount,
+                            ),
+                            revenueLabel: viewModel.formatBookStatRevenue(
+                              bookStats[i],
+                            ),
+                          ),
+                        ],
+                      if (hasMoreEntries) ...[
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          key: const Key('sales_see_more_button'),
+                          onPressed: () => _openAllSalesEntries(context),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                            foregroundColor: AppTheme.accentTeal,
+                            side: BorderSide(
+                              color: AppTheme.accentTeal.withValues(alpha: 0.4),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: const Icon(Icons.list_alt_rounded, size: 18),
+                          label: Text(
+                            'See More • View All ${viewModel.formatCount(activeListLength)} Entries',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ],
                     ],
-                    if (overall.totalCopiesSold > 0) ...[
+                    if (insights.totalCopiesSold > 0 ||
+                        marketSeries.isNotEmpty) ...[
                       const SizedBox(height: 20),
                       const _SectionHeading(title: 'Advanced Sales Insights'),
                       const SizedBox(height: 10),
-                      _InsightsGrid(overall: overall, viewModel: viewModel),
-                      const SizedBox(height: 14),
-                      SalesTrendWaveChart(points: overall.dailyTrend),
-                      const SizedBox(height: 14),
-                      TimeOfDaySalesChart(
-                        buckets: overall.timeOfDayBuckets,
-                        peakHourLabel: overall.peakHour != null
-                            ? viewModel.formatHourSlot(overall.peakHour!.hour)
-                            : null,
+                      if (insights.totalCopiesSold > 0) ...[
+                        _InsightsGrid(overall: insights, viewModel: viewModel),
+                        const SizedBox(height: 14),
+                      ],
+                      SalesTrendWaveChart(
+                        points: marketSeries,
+                        subtitle: viewModel.marketChartSubtitle,
+                        currencySymbol: insights.currencySymbol,
                       ),
-                      const SizedBox(height: 14),
-                      TopBooksChart(topBooks: overall.bookBreakdown),
+                      if (insights.totalCopiesSold > 0) ...[
+                        const SizedBox(height: 14),
+                        TimeOfDaySalesChart(
+                          buckets: insights.timeOfDayBuckets,
+                          peakHourLabel: insights.peakHour != null
+                              ? viewModel.formatHourSlot(
+                                  insights.peakHour!.hour,
+                                )
+                              : null,
+                        ),
+                        const SizedBox(height: 14),
+                        TopBooksChart(topBooks: insights.bookBreakdown),
+                      ],
                     ],
                   ],
                 ],
@@ -165,16 +338,20 @@ class TodaysSalesView extends StatelessWidget {
 class _FilterAndExportBar extends StatelessWidget {
   const _FilterAndExportBar({
     required this.viewModel,
-    required this.onPickDate,
+    required this.onPickDateRange,
     this.onExportPdf,
   });
 
   final TodaysSalesViewModel viewModel;
-  final VoidCallback onPickDate;
+  final VoidCallback onPickDateRange;
   final Future<void> Function()? onExportPdf;
 
   @override
   Widget build(BuildContext context) {
+    final isRangeSelected =
+        viewModel.scope == SalesDateScope.dateRange ||
+        viewModel.scope == SalesDateScope.selectedDate;
+
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -197,15 +374,16 @@ class _FilterAndExportBar extends StatelessWidget {
               selected: viewModel.scope == SalesDateScope.allHistory,
               onSelected: (_) => viewModel.selectAllHistory(),
             ),
-            ActionChip(
+            ChoiceChip(
               key: const Key('sales_pick_date_button'),
-              avatar: const Icon(Icons.calendar_today_rounded, size: 16),
-              label: Text(
-                viewModel.scope == SalesDateScope.selectedDate
-                    ? viewModel.formatDateLabel(viewModel.selectedDate)
-                    : 'Pick Date',
+              avatar: Icon(
+                Icons.date_range_rounded,
+                size: 16,
+                color: isRangeSelected ? Colors.white : AppTheme.accentTeal,
               ),
-              onPressed: onPickDate,
+              label: Text(viewModel.dateRangeChipLabel),
+              selected: isRangeSelected,
+              onSelected: (_) => onPickDateRange(),
             ),
           ],
         ),
@@ -284,7 +462,7 @@ class _SummaryCard extends StatelessWidget {
                         child: Text(
                           viewModel.activeScopeLabel,
                           style: textTheme.labelLarge?.copyWith(
-                            color: Colors.white.withValues(alpha: 0.88),
+                            color: Colors.white.withValues(alpha: 0.9),
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -324,7 +502,7 @@ class _SummaryCard extends StatelessWidget {
                       Text(
                         viewModel.totalUnitsSold == 1 ? 'Book' : 'Books',
                         style: textTheme.labelSmall?.copyWith(
-                          color: Colors.white.withValues(alpha: 0.88),
+                          color: Colors.white.withValues(alpha: 0.9),
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -517,84 +695,6 @@ class _InsightCard extends StatelessWidget {
   }
 }
 
-class _BookWiseStatCard extends StatelessWidget {
-  const _BookWiseStatCard({
-    required this.stat,
-    required this.copiesLabel,
-    required this.revenueLabel,
-  });
-
-  final BookSalesStat stat;
-  final String copiesLabel;
-  final String revenueLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return MergeSemantics(
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      stat.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleMedium?.copyWith(
-                        color: AppTheme.inkPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      stat.author,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: AppTheme.inkSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    '$copiesLabel ${stat.copiesSold == 1 ? 'copy' : 'copies'}',
-                    style: textTheme.titleSmall?.copyWith(
-                      color: AppTheme.accentTeal,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    revenueLabel,
-                    style: textTheme.labelMedium?.copyWith(
-                      color:
-                          stat.unverifiedCopies > 0 && stat.verifiedRevenue == 0
-                          ? AppTheme.accentAmber
-                          : AppTheme.successGreenText,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _EmptySalesCard extends StatelessWidget {
   const _EmptySalesCard({required this.title, required this.subtitle});
 
@@ -634,156 +734,6 @@ class _EmptySalesCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _SaleRecordCard extends StatelessWidget {
-  const _SaleRecordCard({
-    required this.record,
-    required this.qtyLabel,
-    required this.priceLabel,
-    required this.dateLabel,
-    required this.timeLabel,
-    this.onUndo,
-  });
-
-  final SaleRecord record;
-  final String qtyLabel;
-  final String priceLabel;
-  final String dateLabel;
-  final String timeLabel;
-  final VoidCallback? onUndo;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final hasVerifiedPrice = record.effectiveUnitPrice != null;
-    final isLargeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
-
-    final infoColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          record.title,
-          maxLines: isLargeText ? 3 : 2,
-          overflow: TextOverflow.ellipsis,
-          style: textTheme.titleMedium?.copyWith(
-            color: AppTheme.inkPrimary,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          record.author,
-          maxLines: isLargeText ? 3 : 2,
-          overflow: TextOverflow.ellipsis,
-          style: textTheme.bodySmall?.copyWith(color: AppTheme.inkSecondary),
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _MetaBadge(label: 'Qty $qtyLabel'),
-            Text(
-              '$dateLabel • $timeLabel',
-              style: textTheme.labelSmall?.copyWith(
-                color: AppTheme.inkSecondary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-
-    final priceWidget = Text(
-      priceLabel,
-      style: textTheme.titleMedium?.copyWith(
-        color: hasVerifiedPrice
-            ? AppTheme.successGreenText
-            : AppTheme.accentAmber,
-        fontWeight: FontWeight.w800,
-      ),
-    );
-
-    final undoWidget = onUndo != null
-        ? IconButton(
-            key: Key('undo_sale_${record.id}'),
-            onPressed: onUndo,
-            tooltip: 'Revert sale for ${record.title}',
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: const Icon(
-              Icons.undo_rounded,
-              size: 20,
-              color: AppTheme.inkSecondary,
-            ),
-          )
-        : null;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
-        child: isLargeText
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  MergeSemantics(child: infoColumn),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(child: priceWidget),
-                      ?undoWidget,
-                    ],
-                  ),
-                ],
-              )
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: MergeSemantics(
-                      child: Row(
-                        children: [
-                          Expanded(child: infoColumn),
-                          const SizedBox(width: 12),
-                          Flexible(flex: 0, child: priceWidget),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (undoWidget != null) ...[
-                    const SizedBox(width: 4),
-                    undoWidget,
-                  ],
-                ],
-              ),
-      ),
-    );
-  }
-}
-
-class _MetaBadge extends StatelessWidget {
-  const _MetaBadge({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceWarm,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: AppTheme.inkPrimary, fontWeight: FontWeight.w600),
       ),
     );
   }

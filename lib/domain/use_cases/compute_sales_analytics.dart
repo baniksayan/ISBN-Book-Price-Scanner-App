@@ -207,6 +207,53 @@ class ComputeSalesAnalytics {
       peakTimeOfDay: peakTimeOfDay,
     );
   }
+
+  /// Expands [activeDays] into a continuous calendar timeline for market chart
+  /// plotting so silent/zero-sale days appear accurately between [rangeStart]
+  /// and [rangeEnd] (without altering active selling day metrics).
+  static List<DailySalesPoint> buildMarketSeries(
+    List<DailySalesPoint> activeDays, {
+    DateTime? rangeStart,
+    DateTime? rangeEnd,
+    int maxGapDays = 90,
+  }) {
+    if (activeDays.isEmpty && (rangeStart == null || rangeEnd == null)) {
+      return const [];
+    }
+
+    DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+    final byDate = <DateTime, DailySalesPoint>{
+      for (final point in activeDays) dateOnly(point.date): point,
+    };
+
+    final effectiveStart = dateOnly(rangeStart ?? activeDays.first.date);
+    final effectiveEnd = dateOnly(rangeEnd ?? activeDays.last.date);
+    if (effectiveEnd.isBefore(effectiveStart)) return activeDays;
+
+    final spanDays = effectiveEnd.difference(effectiveStart).inDays + 1;
+    if (spanDays <= 1 || spanDays > maxGapDays) {
+      return activeDays.isEmpty
+          ? [
+              DailySalesPoint(
+                date: effectiveStart,
+                copiesSold: 0,
+                verifiedRevenue: 0,
+              ),
+            ]
+          : activeDays;
+    }
+
+    final series = <DailySalesPoint>[];
+    for (var i = 0; i < spanDays; i++) {
+      final day = effectiveStart.add(Duration(days: i));
+      series.add(
+        byDate[day] ??
+            DailySalesPoint(date: day, copiesSold: 0, verifiedRevenue: 0),
+      );
+    }
+    return List.unmodifiable(series);
+  }
 }
 
 class _MutableBookStat {

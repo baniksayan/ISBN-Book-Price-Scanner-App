@@ -372,6 +372,54 @@ class LocalExportService implements ExportService {
               ],
             ),
           ],
+          if (records.isNotEmpty) ...[
+            pw.SizedBox(height: 16),
+            pw.Text(
+              'Sales Bills & Price Breakdown',
+              style: pw.TextStyle(
+                fontSize: 13,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColor.fromInt(0xFF1F4E5F),
+              ),
+            ),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(
+                fontSize: 8.5,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.white,
+              ),
+              headerDecoration: pw.BoxDecoration(
+                color: PdfColor.fromInt(0xFF1F4E5F),
+              ),
+              cellStyle: const pw.TextStyle(fontSize: 8.5),
+              headers: const [
+                'Date & Time',
+                'Book Title',
+                'Qty',
+                'MRP',
+                'Sold Price',
+                'Bill Total',
+              ],
+              data: [
+                for (final r in records)
+                  [
+                    _formatDateTime(r.soldAt),
+                    _sanitizeForPdf(r.title),
+                    IndianNumberFormatter.formatInt(r.quantity),
+                    r.unitMrp != null
+                        ? 'Rs. ${IndianNumberFormatter.formatNumber(r.unitMrp!)}'
+                        : '-',
+                    r.effectiveUnitPrice != null
+                        ? 'Rs. ${IndianNumberFormatter.formatNumber(r.effectiveUnitPrice!)}'
+                        : 'Not verified',
+                    r.effectiveUnitPrice != null
+                        ? 'Rs. ${IndianNumberFormatter.formatNumber(r.lineTotal)}'
+                        : 'Not verified',
+                  ],
+              ],
+            ),
+          ],
         ],
       ),
     );

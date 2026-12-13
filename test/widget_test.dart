@@ -670,4 +670,180 @@ void main() {
       expect(afterRetryLogs, initialRetryLogs);
     },
   );
+
+  testWidgets(
+    'Sales & Analytics supports custom date range, non-duplicate breakdown + See More screen, Bill Pad + price editing (249 -> 200), and market chart scrubbing',
+    (WidgetTester tester) async {
+      final now = DateTime.now();
+      final deps = createDependencies();
+
+      // Seed 4 historical sales so >3 entries trigger "See More"
+      for (var i = 0; i < 4; i++) {
+        final dt = now.subtract(Duration(days: i));
+        await deps.salesService.saveSalesForDate(dt, [
+          SaleRecord(
+            id: 'sale_$i',
+            catalogKey: '9780143461159',
+            isbn: '9780143461159',
+            title: i == 0 ? 'Bargain Title' : 'History Book $i',
+            author: 'Author $i',
+            unitMrp: 499,
+            unitSellingPrice: 249,
+            catalogSellingPrice: 249,
+            unitBuyingPrice: 85,
+            unitMinSellingPrice: 100,
+            quantity: 1,
+            soldAt: dt,
+          ),
+        ]);
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MainDashboardView(
+            viewModel: deps.scannerVm,
+            stockViewModel: deps.stockVm,
+            salesViewModel: deps.salesVm,
+            activityLogRepository: deps.logRepo,
+            exportService: deps.exportService,
+            userName: 'Sayan',
+            cameraPreviewBuilder: (context, _) => const SizedBox.expand(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Sales'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sales_scope_all')));
+      await tester.pumpAndSettle();
+
+      // Unified non-duplicate breakdown shows preview (3 cards) + "See More" button
+      expect(
+        find.byKey(const Key('sales_breakdown_mode_toggle')),
+        findsOneWidget,
+      );
+      expect(find.text('Sold Bills (4)'), findsOneWidget);
+      expect(find.text('History Book 3'), findsNothing);
+      await expectAccessibilityGuidelines(tester);
+
+      final salesScrollable = find.descendant(
+        of: find.byKey(const Key('todays_sales_list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('sales_see_more_button')),
+        140,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('sales_see_more_button')), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('bill_pad_sale_0')),
+        -140,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      // Edit selling price via Bill Pad: ₹249 -> ₹200 updates Bill Pad, Revenue, & logs
+      await tester.tap(find.byKey(const Key('bill_pad_sale_0')));
+      await tester.pumpAndSettle();
+      expect(find.text('₹249'), findsWidgets);
+      await expectAccessibilityGuidelines(tester);
+
+      await tester.tap(find.byKey(const Key('bill_pad_edit_price_button')));
+      await tester.pumpAndSettle();
+      await expectAccessibilityGuidelines(tester);
+
+      await tester.enterText(
+        find.byKey(const Key('edit_sale_price_input')),
+        '200',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('edit_sale_live_total')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('confirm_edit_sale_price_button')));
+      await tester.pumpAndSettle();
+
+      // Open Bill Pad reflects updated ₹200 immediately
+      expect(find.text('₹200'), findsWidgets);
+      await tester.tap(find.byKey(const Key('close_bill_pad_button')));
+      await tester.pumpAndSettle();
+
+      // Total All-Time Revenue reflects 200 + 249*3 = 947
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('todays_sales_total_revenue')),
+        -180,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('todays_sales_total_revenue')))
+            .data,
+        '₹947',
+      );
+
+      // Tapping "See More" pushes dedicated full-screen AllSalesEntriesView
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('sales_see_more_button')),
+        140,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sales_see_more_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('all_sales_full_list')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('all_sales_search_input')),
+        'History Book 3',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('all_sales_full_list')),
+          matching: find.text('History Book 3'),
+        ),
+        findsOneWidget,
+      );
+      await expectAccessibilityGuidelines(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Custom date range filter & Stock-Market Chart interaction
+      final rangeStart = now.subtract(const Duration(days: 1));
+      deps.salesVm.selectDateRange(rangeStart, now);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('todays_sales_total_revenue')),
+        -180,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('todays_sales_total_revenue')))
+            .data,
+        '₹449',
+      );
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('market_chart_metric_toggle')),
+        180,
+        scrollable: salesScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('market_chart_metric_toggle')),
+          matching: find.text('Volume'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sales_wave_chart')));
+      await tester.pumpAndSettle();
+      await expectAccessibilityGuidelines(tester);
+    },
+  );
 }

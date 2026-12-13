@@ -644,6 +644,48 @@ class _MainDashboardViewState extends State<MainDashboardView>
       );
   }
 
+  Future<void> _handleEditSalePrice(
+    SaleRecord record,
+    double newUnitPrice,
+  ) async {
+    final prevPrice = record.effectiveUnitPrice;
+    final updated = await widget.salesViewModel.updateSalePrice(
+      record,
+      newUnitPrice,
+    );
+    if (updated == null) return;
+
+    final prevLabel = prevPrice != null
+        ? IndianNumberFormatter.formatCurrency(
+            prevPrice,
+            symbol: record.currencySymbol,
+          )
+        : 'Not verified';
+    final nextLabel = IndianNumberFormatter.formatCurrency(
+      newUnitPrice,
+      symbol: record.currencySymbol,
+    );
+
+    _logActivity(
+      category: ActivityCategory.sale,
+      action: 'Edited sale bill price',
+      details:
+          '${record.title}: $prevLabel -> $nextLabel (Qty ${record.quantity})',
+      reason: 'Adjusted customer billing price in Sales & Analytics',
+    );
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Updated bill price for ${record.title} to $nextLabel.',
+          ),
+        ),
+      );
+  }
+
   Future<void> _handleExportSalesPdf() async {
     final result = await widget.salesViewModel.exportAnalyticsPdf();
     if (result == null) return;
@@ -890,7 +932,9 @@ class _MainDashboardViewState extends State<MainDashboardView>
                     ),
                     TodaysSalesView(
                       viewModel: salesVm,
+                      staffName: _activeUserName,
                       onConfirmUndoSale: _handleConfirmUndoSale,
+                      onEditSalePrice: _handleEditSalePrice,
                       onExportPdf: _handleExportSalesPdf,
                     ),
                   ],

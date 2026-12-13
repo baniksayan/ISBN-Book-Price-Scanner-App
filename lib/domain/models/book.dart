@@ -161,19 +161,19 @@ class Book {
       availableQuantity: availableQuantity ?? this.availableQuantity,
       originalMrp: identical(originalMrp, _unset)
           ? this.originalMrp
-          : originalMrp as double?,
+          : (originalMrp as num?)?.toDouble(),
       discountedPrice: identical(discountedPrice, _unset)
           ? this.discountedPrice
-          : discountedPrice as double?,
+          : (discountedPrice as num?)?.toDouble(),
       buyingPrice: identical(buyingPrice, _unset)
           ? this.buyingPrice
-          : buyingPrice as double?,
+          : (buyingPrice as num?)?.toDouble(),
       minSellingPrice: identical(minSellingPrice, _unset)
           ? this.minSellingPrice
-          : minSellingPrice as double?,
+          : (minSellingPrice as num?)?.toDouble(),
       maxDiscountPercent: identical(maxDiscountPercent, _unset)
           ? this.maxDiscountPercent
-          : maxDiscountPercent as double?,
+          : (maxDiscountPercent as num?)?.toDouble(),
       currencySymbol: currencySymbol ?? this.currencySymbol,
       publisher: publisher ?? this.publisher,
       category: category ?? this.category,

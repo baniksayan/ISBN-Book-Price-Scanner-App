@@ -99,6 +99,9 @@ class SalesRepository {
           category: book.category,
           unitMrp: book.originalMrp,
           unitSellingPrice: book.discountedPrice,
+          catalogSellingPrice: book.effectiveSellingPrice,
+          unitBuyingPrice: book.buyingPrice,
+          unitMinSellingPrice: book.minSellingPrice,
           currencySymbol: book.currencySymbol,
           quantity: 1,
           soldAt: today,
@@ -116,6 +119,32 @@ class SalesRepository {
       recordedBooks: List.unmodifiable(sellableBooks),
       blockedMinPriceBooks: blockedMinPriceBooks,
     );
+  }
+
+  /// Updates the billed unit selling price of [record] and persists all records.
+  Future<List<SaleRecord>> updateSalePrice(
+    SaleRecord record,
+    double newUnitSellingPrice,
+  ) async {
+    final saleDate = record.soldAt;
+    final existing = await _salesService.fetchSalesForDate(saleDate);
+    var changed = false;
+    final updated = existing
+        .map((item) {
+          if (item.id != record.id) return item;
+          changed = true;
+          return item.copyWith(
+            unitSellingPrice: newUnitSellingPrice,
+            catalogSellingPrice:
+                item.catalogSellingPrice ?? item.effectiveUnitPrice,
+          );
+        })
+        .toList(growable: false);
+
+    if (changed) {
+      await _salesService.saveSalesForDate(saleDate, updated);
+    }
+    return _salesService.fetchAllSales();
   }
 
   /// Increases initial and available stock by +1 for each book in [books].

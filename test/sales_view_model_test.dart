@@ -153,5 +153,87 @@ void main() {
         3,
       );
     });
+
+    test('selectDateRange filters sales inclusively (From Date - To Date) and builds continuous chart series', () async {
+      final nov30 = DateTime(2026, 11, 30, 12);
+      final dec1 = DateTime(2026, 12, 1, 10);
+      final dec3 = DateTime(2026, 12, 3, 15);
+      final dec6 = DateTime(2026, 12, 6, 18);
+      final dec8 = DateTime(2026, 12, 8, 9);
+
+      for (final dt in [nov30, dec1, dec3, dec6, dec8]) {
+        await salesService.saveSalesForDate(dt, [
+          SaleRecord(
+            id: 's_${dt.month}_${dt.day}',
+            catalogKey: '9780143461159',
+            isbn: '9780143461159',
+            title: 'The Housemaid (No. 1)',
+            author: 'Freida McFadden',
+            unitMrp: 499,
+            unitSellingPrice: 300,
+            quantity: 1,
+            soldAt: dt,
+          ),
+        ]);
+      }
+
+      await salesViewModel.loadTodaysSales();
+      salesViewModel.selectDateRange(
+        DateTime(2026, 12, 1),
+        DateTime(2026, 12, 6),
+      );
+
+      expect(salesViewModel.scope, SalesDateScope.dateRange);
+      expect(salesViewModel.sales, hasLength(3));
+      expect(salesViewModel.totalRevenue, 900.0);
+      expect(salesViewModel.activeScopeLabel, '01 Dec – 06 Dec 2026');
+
+      // Market chart plots all 6 days between 1 Dec and 6 Dec including zero-sale gaps
+      final series = salesViewModel.marketChartSeries;
+      expect(series, hasLength(6));
+      expect(series[0].verifiedRevenue, 300.0); // Dec 1
+      expect(series[1].verifiedRevenue, 0.0); // Dec 2 silent day
+      expect(series[2].verifiedRevenue, 300.0); // Dec 3
+      expect(series[5].verifiedRevenue, 300.0); // Dec 6
+    });
+
+    test('updateSalePrice updates selling price (249 -> 200 -> 215), revenue, and persists offline', () async {
+      final negotiatedBook =
+          (await bookRepository.getBookByIsbn('9780143461159'))!.copyWith(
+            originalMrp: 499,
+            discountedPrice: 249,
+            buyingPrice: 85,
+            minSellingPrice: 100,
+          );
+      await salesViewModel.recordSalesForBooks([negotiatedBook]);
+
+      expect(salesViewModel.totalRevenue, 249.0);
+      final recorded = salesViewModel.sales.first;
+      expect(recorded.effectiveUnitPrice, 249.0);
+      expect(recorded.unitBuyingPrice, 85.0);
+      expect(recorded.unitMinSellingPrice, 100.0);
+
+      // Customer negotiates ₹200 instead of ₹249
+      final updated = await salesViewModel.updateSalePrice(recorded, 200);
+      expect(updated, isNotNull);
+      expect(updated!.effectiveUnitPrice, 200.0);
+      expect(updated.catalogSellingPrice, 249.0);
+      expect(updated.hasManualPriceAdjustment, isTrue);
+      expect(salesViewModel.totalRevenue, 200.0);
+      expect(salesViewModel.formattedTotalRevenue, '₹200');
+
+      // Reload via fresh ViewModel confirms offline persistence
+      final freshVm = TodaysSalesViewModel(
+        salesRepository: salesRepository,
+        exportService: fakeExportService,
+      );
+      await freshVm.loadTodaysSales();
+      expect(freshVm.totalRevenue, 200.0);
+
+      // Can re-edit selling price again later
+      await freshVm.updateSalePrice(freshVm.sales.first, 215);
+      expect(freshVm.totalRevenue, 215.0);
+      expect(freshVm.formattedTotalRevenue, '₹215');
+    });
   });
 }
