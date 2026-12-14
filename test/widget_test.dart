@@ -8,6 +8,7 @@ import 'package:book_store/data/services/book_category_service.dart';
 import 'package:book_store/data/services/book_inventory_service.dart';
 import 'package:book_store/data/services/export_service.dart';
 import 'package:book_store/data/services/sales_service.dart';
+import 'package:book_store/data/services/scan_haptics_service.dart';
 import 'package:book_store/data/services/user_preferences_service.dart';
 import 'package:book_store/domain/models/book.dart';
 import 'package:book_store/domain/models/sale_record.dart';
@@ -1223,6 +1224,119 @@ void main() {
       expect(find.text('25% off'), findsOneWidget);
       expect(find.text('₹375'), findsOneWidget);
       await expectAccessibilityGuidelines(tester);
+    },
+  );
+
+  testWidgets(
+    'Barcode scan triggers distinct success and failure haptic vibrations and deduplicates held frames',
+    (WidgetTester tester) async {
+      final deps = createDependencies();
+      final fakeHaptics = FakeScanHapticsService();
+      void Function(String)? detectBarcode;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MainDashboardView(
+            viewModel: deps.scannerVm,
+            stockViewModel: deps.stockVm,
+            salesViewModel: deps.salesVm,
+            bookRepository: deps.bookRepo,
+            categoryRepository: deps.categoryRepo,
+            scanHapticsService: fakeHaptics,
+            cameraPreviewBuilder: (context, onDetected) {
+              detectBarcode = onDetected;
+              return const SizedBox.expand();
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Found book triggers success haptic once; held duplicate frame is ignored
+      detectBarcode!('9780143461159');
+      await tester.pumpAndSettle();
+      detectBarcode!('9780143461159');
+      await tester.pumpAndSettle();
+      expect(fakeHaptics.events, ['success']);
+
+      // 2. Non-book retail barcode noise does not trigger failure haptic
+      detectBarcode!('123456789012');
+      await tester.pumpAndSettle();
+      expect(fakeHaptics.events, ['success']);
+
+      // 3. Unknown ISBN triggers failure/decline haptic; duplicate frame ignored
+      detectBarcode!('9789999999999');
+      await tester.pumpAndSettle();
+      detectBarcode!('9789999999999');
+      await tester.pumpAndSettle();
+      expect(fakeHaptics.events, ['success', 'failure']);
+
+      // 4. Clearing scan allows re-scanning the same book with fresh haptic
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+      detectBarcode!('9780143461159');
+      await tester.pumpAndSettle();
+      expect(fakeHaptics.events, ['success', 'failure', 'success']);
+
+      // 5. Manual search does not fire barcode scan haptics
+      await tester.tap(find.byKey(const Key('dismiss_quick_card_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('dashboard_search_input')),
+        'Atomic Habits',
+      );
+      await tester.pumpAndSettle();
+      expect(fakeHaptics.events, ['success', 'failure', 'success']);
+    },
+  );
+
+  testWidgets(
+    'PlatformScanHapticsService dispatches distinct native channel and platform haptic types',
+    (WidgetTester tester) async {
+      final scanChannelCalls = <String>[];
+      final systemHapticCalls = <Object?>[];
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.example.book_store/scan_haptics'),
+        (call) async {
+          scanChannelCalls.add(call.method);
+          return false; // Force fallback to SystemChannels.platform HapticFeedback
+        },
+      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate') {
+            systemHapticCalls.add(call.arguments);
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('com.example.book_store/scan_haptics'),
+          null,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        );
+      });
+
+      final service = PlatformScanHapticsService();
+      await service.playScanSuccess();
+      await service.playScanFailure();
+
+      expect(systemHapticCalls, [
+        'HapticFeedbackType.successNotification',
+        'HapticFeedbackType.errorNotification',
+      ]);
+      // On Android target platforms in tests, native scan_haptics channel was tried first;
+      // verify distinct success vs error fallbacks remain distinct across platforms.
+      if (scanChannelCalls.isNotEmpty) {
+        expect(scanChannelCalls, ['playSuccess', 'playFailure']);
+      }
     },
   );
 }

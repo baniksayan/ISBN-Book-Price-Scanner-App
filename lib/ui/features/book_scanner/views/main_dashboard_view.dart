@@ -10,6 +10,7 @@ import '../../../../data/repositories/category_repository.dart';
 import '../../../../data/repositories/user_repository.dart';
 import '../../../../data/services/app_settings_service.dart';
 import '../../../../data/services/export_service.dart';
+import '../../../../data/services/scan_haptics_service.dart';
 import '../../../../domain/models/activity_log.dart';
 import '../../../../domain/models/book.dart';
 import '../../../../domain/models/sale_record.dart';
@@ -61,6 +62,7 @@ class MainDashboardView extends StatefulWidget {
     this.userName,
     this.userRepository,
     this.appSettingsService,
+    this.scanHapticsService,
     this.cameraPreviewBuilder,
   });
 
@@ -74,6 +76,7 @@ class MainDashboardView extends StatefulWidget {
   final String? userName;
   final UserRepository? userRepository;
   final AppSettingsService? appSettingsService;
+  final ScanHapticsService? scanHapticsService;
   final CameraPreviewBuilder? cameraPreviewBuilder;
 
   @override
@@ -84,6 +87,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
     with WidgetsBindingObserver {
   MobileScannerController? _scannerController;
   late final AppSettingsService _appSettingsService;
+  late final ScanHapticsService _scanHapticsService;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -113,6 +117,8 @@ class _MainDashboardViewState extends State<MainDashboardView>
     WidgetsBinding.instance.addObserver(this);
     _appSettingsService =
         widget.appSettingsService ?? PlatformAppSettingsService();
+    _scanHapticsService =
+        widget.scanHapticsService ?? PlatformScanHapticsService();
     _searchFocusNode.addListener(_handleSearchFocusChange);
 
     if (widget.cameraPreviewBuilder == null) {
@@ -539,6 +545,7 @@ class _MainDashboardViewState extends State<MainDashboardView>
     final normalized = widget.viewModel.lastScannedIsbn;
     if (normalized != null && normalized != previousIsbn) {
       if (matched != null) {
+        unawaited(_scanHapticsService.playScanSuccess());
         _logActivity(
           category: ActivityCategory.scan,
           action: 'Scanned book barcode',
@@ -547,12 +554,15 @@ class _MainDashboardViewState extends State<MainDashboardView>
           reason: 'Quick price & stock check via camera',
         );
       } else if (widget.viewModel.status == BookScannerStatus.notFound) {
+        unawaited(_scanHapticsService.playScanFailure());
         _logActivity(
           category: ActivityCategory.scan,
           action: 'Scanned unknown ISBN',
           details: 'Barcode $normalized not in catalog',
           reason: 'Looked up scanned ISBN in local inventory',
         );
+      } else if (widget.viewModel.status == BookScannerStatus.error) {
+        unawaited(_scanHapticsService.playScanFailure());
       }
     }
   }
